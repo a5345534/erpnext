@@ -821,9 +821,12 @@ def validate_against_pcv(is_opening, posting_date, company):
 			title=_("Invalid Opening Entry"),
 		)
 
-	last_pcv_date = frappe.db.get_value(
-		"Period Closing Voucher", {"docstatus": 1, "company": company}, [{"MAX": "period_end_date"}]
-	)
+	last_pcv_date = frappe.db.sql(
+		"""select max(period_end_date)
+		from `tabPeriod Closing Voucher`
+		where docstatus = 1 and company = %s""",
+		(company,),
+	)[0][0]
 
 	if last_pcv_date and getdate(posting_date) <= getdate(last_pcv_date):
 		message = _("Books have been closed till the period ending on {0}").format(formatdate(last_pcv_date))
