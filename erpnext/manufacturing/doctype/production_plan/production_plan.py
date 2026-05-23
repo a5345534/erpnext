@@ -1322,7 +1322,21 @@ def get_exploded_items(item_details, company, bom_no, include_non_stock_items, p
 			& (bom.name == bom_no)
 			& (item.is_stock_item.isin([0, 1]) if include_non_stock_items else item.is_stock_item == 1)
 		)
-		.groupby(bei.item_code, bei.stock_uom)
+		.groupby(
+			bei.item_code,
+			item.name,
+			item.item_name,
+			bei.description,
+			bei.stock_uom,
+			item.min_order_qty,
+			bei.source_warehouse,
+			item.default_material_request_type,
+			item_default.default_warehouse,
+			item.purchase_uom,
+			item_uom.conversion_factor,
+			item.safety_stock,
+			bom.item,
+		)
 	).run(as_dict=True)
 
 	for d in data:
@@ -1395,8 +1409,25 @@ def get_subitems(
 				| (bom_item.is_phantom_item == 1)
 			)
 		)
-		.groupby(bom_item.item_code)
-		.orderby(bom_item.idx)
+		.groupby(
+			bom_item.item_code,
+			item.default_material_request_type,
+			item.item_name,
+			item.is_sub_contracted_item,
+			bom_item.source_warehouse,
+			item.default_bom,
+			bom_item.description,
+			bom_item.stock_uom,
+			item.min_order_qty,
+			item.safety_stock,
+			item_default.default_warehouse,
+			item.purchase_uom,
+			item_uom.conversion_factor,
+			bom.item,
+			bom_item.is_phantom_item,
+			bom_item.idx,
+		)
+		.orderby(bom_item.item_code)
 	).run(as_dict=True)
 
 	for d in items:
@@ -2103,7 +2134,24 @@ def get_raw_materials_of_sub_assembly_items(
 				| (bei.is_phantom_item == 1)
 			)
 		)
-		.groupby(bei.item_code, bei.stock_uom)
+		.groupby(
+			bei.item_code,
+			item.name,
+			item.item_name,
+			bei.description,
+			bei.stock_uom,
+			bei.is_phantom_item,
+			bei.bom_no,
+			item.min_order_qty,
+			bei.source_warehouse,
+			item.default_material_request_type,
+			item_default.default_warehouse,
+			item.purchase_uom,
+			item_uom.conversion_factor,
+			item.safety_stock,
+			bom.item,
+			bom.name,
+		)
 	)
 
 	for item in query.run(as_dict=True):
