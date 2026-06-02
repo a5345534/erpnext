@@ -39,6 +39,8 @@
   "warehouse_type",
   "column_break_qajx",
   "default_in_transit_warehouse",
+  "mrp_section",
+  "include_in_mrp",
   "tree_details",
   "lft",
   "rgt",
@@ -262,6 +264,20 @@
    "fieldname": "is_rejected_warehouse",
    "fieldtype": "Check",
    "label": "Is Rejected Warehouse"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "mrp_section",
+   "fieldtype": "Section Break",
+   "label": "MRP"
+  },
+  {
+   "default": "1",
+   "depends_on": "eval:!doc.is_group",
+   "description": "If disabled, this warehouse will be excluded from MRP supply-scope calculations.",
+   "fieldname": "include_in_mrp",
+   "fieldtype": "Check",
+   "label": "Include in MRP"
   },
   {
    "allow_in_quick_entry": 1,

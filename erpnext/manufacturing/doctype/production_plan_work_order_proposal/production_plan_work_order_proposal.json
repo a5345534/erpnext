@@ -1,0 +1,359 @@
+{
+ "actions": [],
+ "creation": "2026-06-01 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "proposal_id",
+  "mrp_run_id",
+  "proposal_status",
+  "created_work_order",
+  "item_section",
+  "item_code",
+  "item_name",
+  "stock_uom",
+  "bom_no",
+  "quantity_section",
+  "planned_qty",
+  "required_qty",
+  "allocated_qty",
+  "shortage_qty",
+  "late_supply_qty",
+  "warehouse_section",
+  "warehouse",
+  "source_warehouse",
+  "timing_section",
+  "required_at",
+  "planned_start_at",
+  "planned_end_at",
+  "due_at",
+  "schedule_anchor_type",
+  "schedule_anchor_at",
+  "schedule_anchor_source",
+  "schedule_anchor_confidence",
+  "schedule_anchor_normalised_from_date",
+  "earliest_start_at",
+  "schedule_timing_status",
+  "late_release_reason",
+  "schedule_confidence",
+  "fallback_reason",
+  "coverage_status",
+  "reference_section",
+  "production_plan_item",
+  "parent_item_code",
+  "parent_bom_no",
+  "parent_operation",
+  "sales_order",
+  "sales_order_item",
+  "bom_path",
+  "bom_level",
+  "description",
+  "requirement_trace"
+ ],
+ "fields": [
+  {
+   "fieldname": "proposal_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Proposal ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mrp_run_id",
+   "fieldtype": "Data",
+   "label": "MRP Run ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "proposal_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Proposal Status",
+   "options": "Open\nConverted\nStale\nSkipped",
+   "read_only": 1
+  },
+  {
+   "fieldname": "created_work_order",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Created Work Order",
+   "options": "Work Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_section",
+   "fieldtype": "Section Break",
+   "label": "Item"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_uom",
+   "fieldtype": "Link",
+   "label": "Stock UOM",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom_no",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "BOM No",
+   "options": "BOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "quantity_section",
+   "fieldtype": "Section Break",
+   "label": "Quantity"
+  },
+  {
+   "fieldname": "planned_qty",
+   "fieldtype": "Float",
+   "label": "Planned Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "required_qty",
+   "fieldtype": "Float",
+   "label": "Required Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "allocated_qty",
+   "fieldtype": "Float",
+   "label": "Allocated Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shortage_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Shortage Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "late_supply_qty",
+   "fieldtype": "Float",
+   "label": "Late Supply Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouse_section",
+   "fieldtype": "Section Break",
+   "label": "Warehouse"
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_warehouse",
+   "fieldtype": "Link",
+   "label": "Source Warehouse",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "timing_section",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "required_at",
+   "fieldtype": "Datetime",
+   "label": "Required At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "planned_start_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Planned Start At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "planned_end_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Planned End At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_at",
+   "fieldtype": "Datetime",
+   "label": "Due At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_type",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_at",
+   "fieldtype": "Datetime",
+   "label": "Schedule Anchor At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_source",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_confidence",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Confidence",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "schedule_anchor_normalised_from_date",
+   "fieldtype": "Check",
+   "label": "Anchor Normalised From Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "earliest_start_at",
+   "fieldtype": "Datetime",
+   "label": "Earliest Start At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_timing_status",
+   "fieldtype": "Data",
+   "label": "Schedule Timing Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "late_release_reason",
+   "fieldtype": "Small Text",
+   "label": "Late Release Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_confidence",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Schedule Confidence",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fallback_reason",
+   "fieldtype": "Data",
+   "label": "Timing Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "coverage_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Coverage Status",
+   "options": "Shortage\nCovered\nLate Supply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_section",
+   "fieldtype": "Section Break",
+   "label": "Reference"
+  },
+  {
+   "fieldname": "production_plan_item",
+   "fieldtype": "Data",
+   "label": "Production Plan Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "parent_item_code",
+   "fieldtype": "Link",
+   "label": "Parent Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "parent_bom_no",
+   "fieldtype": "Link",
+   "label": "Parent BOM No",
+   "options": "BOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "parent_operation",
+   "fieldtype": "Link",
+   "label": "Parent Operation",
+   "options": "Operation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Sales Order Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom_path",
+   "fieldtype": "Long Text",
+   "label": "BOM Path",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom_level",
+   "fieldtype": "Int",
+   "label": "BOM Level",
+   "read_only": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Long Text",
+   "label": "Description",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requirement_trace",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Requirement Trace",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-06-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Manufacturing",
+ "name": "Production Plan Work Order Proposal",
+ "owner": "Administrator",
+ "permissions": [],
+ "quick_entry": 1,
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

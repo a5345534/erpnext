@@ -53,10 +53,20 @@
   "ignore_existing_ordered_qty",
   "column_break_25",
   "for_warehouse",
+  "mrp_warehouse_scope",
+  "warehouses",
   "get_items_for_mr",
   "transfer_materials",
   "section_break_27",
   "mr_items",
+  "material_requirement_events",
+  "mrp_proposals_section",
+  "get_mrp_proposals",
+  "create_draft_work_orders_from_mrp_proposals",
+  "refresh_mrp_gantt",
+  "mrp_gantt_review",
+  "mrp_work_order_proposals",
+  "mrp_operation_proposals",
   "other_details",
   "total_planned_qty",
   "total_produced_qty",
@@ -265,6 +275,60 @@
    "options": "Material Request Plan Item"
   },
   {
+   "fieldname": "material_requirement_events",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Material Requirement Events",
+   "no_copy": 1,
+   "options": "Production Plan Material Requirement Event",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "mrp_proposals_section",
+   "fieldtype": "Section Break",
+   "label": "MRP Proposals"
+  },
+  {
+   "fieldname": "get_mrp_proposals",
+   "fieldtype": "Button",
+   "label": "Get MRP Proposals"
+  },
+  {
+   "fieldname": "create_draft_work_orders_from_mrp_proposals",
+   "fieldtype": "Button",
+   "label": "Create Draft Work Orders"
+  },
+  {
+   "fieldname": "refresh_mrp_gantt",
+   "fieldtype": "Button",
+   "label": "Refresh MRP Gantt"
+  },
+  {
+   "fieldname": "mrp_gantt_review",
+   "fieldtype": "HTML",
+   "label": "MRP Gantt Review",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "mrp_work_order_proposals",
+   "fieldtype": "Table",
+   "label": "Work Order Proposals",
+   "no_copy": 1,
+   "options": "Production Plan Work Order Proposal",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "mrp_operation_proposals",
+   "fieldtype": "Table",
+   "label": "Operation Proposals",
+   "no_copy": 1,
+   "options": "Production Plan Operation Proposal",
+   "read_only": 1
+  },
+  {
    "collapsible": 1,
    "fieldname": "other_details",
    "fieldtype": "Section Break",
@@ -319,12 +383,18 @@
    "options": "Warehouse"
   },
   {
+   "default": "For Warehouse",
+   "fieldname": "mrp_warehouse_scope",
+   "fieldtype": "Select",
+   "label": "MRP Warehouse Scope",
+   "options": "For Warehouse\nAll Eligible Warehouses\nSelected Warehouses"
+  },
+  {
+   "depends_on": "eval:doc.mrp_warehouse_scope == 'Selected Warehouses'",
    "fieldname": "warehouses",
    "fieldtype": "Table MultiSelect",
-   "hidden": 1,
-   "label": "Warehouses",
-   "options": "Production Plan Material Request Warehouse",
-   "read_only": 1
+   "label": "MRP Scope Warehouses",
+   "options": "Production Plan Material Request Warehouse"
   },
   {
    "depends_on": "eval: doc.get_items_from == \"Sales Order\"",

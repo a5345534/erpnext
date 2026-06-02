@@ -25,6 +25,22 @@
   "stock_reserved_qty",
   "item_details",
   "schedule_date",
+  "required_at",
+  "release_at",
+  "release_date",
+  "due_at",
+  "schedule_anchor_type",
+  "schedule_anchor_at",
+  "schedule_anchor_source",
+  "schedule_anchor_confidence",
+  "schedule_anchor_normalised_from_date",
+  "earliest_start_at",
+  "schedule_timing_status",
+  "late_release_reason",
+  "schedule_confidence",
+  "allocated_qty",
+  "late_supply_qty",
+  "requirement_event_trace",
   "description",
   "min_order_qty",
   "section_break_8",
@@ -201,6 +217,107 @@
    "fieldtype": "Date",
    "in_list_view": 1,
    "label": "Required By"
+  },
+  {
+   "fieldname": "required_at",
+   "fieldtype": "Datetime",
+   "label": "Required At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "release_at",
+   "fieldtype": "Datetime",
+   "label": "Release At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "release_date",
+   "fieldtype": "Date",
+   "label": "Release Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_at",
+   "fieldtype": "Datetime",
+   "label": "Due At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_type",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_at",
+   "fieldtype": "Datetime",
+   "label": "Schedule Anchor At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_source",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_anchor_confidence",
+   "fieldtype": "Data",
+   "label": "Schedule Anchor Confidence",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "schedule_anchor_normalised_from_date",
+   "fieldtype": "Check",
+   "label": "Anchor Normalised From Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "earliest_start_at",
+   "fieldtype": "Datetime",
+   "label": "Earliest Start At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_timing_status",
+   "fieldtype": "Data",
+   "label": "Schedule Timing Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "late_release_reason",
+   "fieldtype": "Small Text",
+   "label": "Late Release Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "schedule_confidence",
+   "fieldtype": "Data",
+   "label": "Schedule Confidence",
+   "read_only": 1
+  },
+  {
+   "fieldname": "allocated_qty",
+   "fieldtype": "Float",
+   "label": "Allocated Qty",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "late_supply_qty",
+   "fieldtype": "Float",
+   "label": "Late Supply Qty",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "requirement_event_trace",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Requirement Event Trace",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "bin_qty_section",

@@ -1,11 +1,16 @@
 # Copyright (c) 2017, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
+import json
+
 import frappe
-from frappe.utils import add_to_date, flt, getdate, now_datetime, nowdate
+from dateutil.relativedelta import relativedelta
+from frappe.utils import add_to_date, cint, flt, get_datetime, getdate, now_datetime, nowdate
 
 from erpnext.controllers.item_variant import create_variant
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
+	build_operation_schedule_for_planning,
 	get_items_for_material_requests,
+	get_mrp_gantt_data_for_production_plan,
 	get_non_completed_production_plans,
 	get_sales_orders,
 	get_warehouse_list,
@@ -1967,6 +1972,1138 @@ class TestProductionPlan(ERPNextTestSuite):
 			self.assertEqual(row.get("uom"), "Nos")
 			self.assertEqual(row.get("conversion_factor"), 10.0)
 
+	def test_operation_phased_mrp_does_not_net_late_purchase_order_supply(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		fg_item = make_item(
+			"Time Phased FG Late Supply",
+			{"is_stock_item": 1, "stock_uom": "Nos"},
+		).name
+		rm_item = make_item(
+			"Time Phased RM Late Supply",
+			{
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			},
+		).name
+
+		if not frappe.db.exists("BOM", {"item": fg_item, "docstatus": 1}):
+			make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		po = create_purchase_order(item_code=rm_item, qty=1, do_not_save=True)
+		po.schedule_date = add_to_date(nowdate(), days=20)
+		po.items[0].schedule_date = add_to_date(nowdate(), days=20)
+		po.insert()
+		po.submit()
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			do_not_submit=1,
+		)
+
+		row = plan.mr_items[0]
+		self.assertEqual(row.item_code, rm_item)
+		self.assertEqual(row.quantity, 1.0)
+		self.assertEqual(row.late_supply_qty, 1.0)
+		self.assertTrue(row.required_at)
+		self.assertTrue(plan.material_requirement_events)
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_operation_phased_mrp_nets_purchase_order_supply_due_before_requirement(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		fg_item = make_item(
+			"Time Phased FG On Time Supply",
+			{"is_stock_item": 1, "stock_uom": "Nos"},
+		).name
+		rm_item = make_item(
+			"Time Phased RM On Time Supply",
+			{
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			},
+		).name
+
+		if not frappe.db.exists("BOM", {"item": fg_item, "docstatus": 1}):
+			make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		po = create_purchase_order(item_code=rm_item, qty=1, do_not_save=True)
+		po.schedule_date = add_to_date(nowdate(), days=1)
+		po.items[0].schedule_date = add_to_date(nowdate(), days=1)
+		po.insert()
+		po.submit()
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=10),
+			do_not_submit=1,
+		)
+
+		row = plan.mr_items[0]
+		self.assertEqual(row.item_code, rm_item)
+		self.assertEqual(row.quantity, 0.0)
+		self.assertEqual(row.allocated_qty, 1.0)
+		self.assertTrue(plan.material_requirement_events)
+
+		scope_warehouse = create_warehouse("Time Phased Zero Qty Trace Scope", company="_Test Company")
+		scoped_items = get_items_for_material_requests(
+			plan.as_dict(), warehouses=[{"warehouse": scope_warehouse}]
+		)
+		scoped_row = next(row for row in scoped_items if row.get("item_code") == rm_item)
+		self.assertEqual(scoped_row.get("quantity"), 0.0)
+		self.assertTrue(scoped_row.get("requirement_event_trace"))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_operation_phased_mrp_keeps_same_item_separate_by_operation_date(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		op_early = "Time Phased Early Operation"
+		op_late = "Time Phased Late Operation"
+		workstation_type = "Time Phased Workstation Type"
+		if not frappe.db.exists("Workstation Type", workstation_type):
+			frappe.get_doc(
+				{"doctype": "Workstation Type", "workstation_type": workstation_type}
+			).insert()
+
+		for operation in [op_early, op_late]:
+			if not frappe.db.exists("Operation", operation):
+				frappe.get_doc({"doctype": "Operation", "name": operation}).insert()
+
+		fg_item = make_item(
+			"Time Phased FG Operation Split",
+			{"is_stock_item": 1, "stock_uom": "Nos"},
+		).name
+		rm_item = make_item(
+			"Time Phased RM Operation Split",
+			{
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			},
+		).name
+
+		if not frappe.db.exists("BOM", {"item": fg_item, "docstatus": 1}):
+			rm_doc = frappe.get_doc("Item", rm_item)
+			bom = frappe.get_doc(
+				{
+					"doctype": "BOM",
+					"is_default": 1,
+					"item": fg_item,
+					"quantity": 1,
+					"currency": "USD",
+					"company": "_Test Company",
+					"with_operations": 1,
+				}
+			)
+			bom.append(
+				"operations",
+				{
+					"operation": op_early,
+					"time_in_mins": 1440,
+					"sequence_id": 1,
+					"fixed_time": 1,
+					"workstation_type": workstation_type,
+					"supplier": "_Test Supplier",
+				},
+			)
+			bom.append(
+				"operations",
+				{
+					"operation": op_late,
+					"time_in_mins": 60,
+					"sequence_id": 2,
+					"fixed_time": 1,
+					"workstation_type": workstation_type,
+					"supplier": "_Test Supplier",
+				},
+			)
+			for operation in [op_early, op_late]:
+				bom.append(
+					"items",
+					{
+						"item_code": rm_item,
+						"qty": 1,
+						"uom": rm_doc.stock_uom,
+						"stock_uom": rm_doc.stock_uom,
+						"rate": 100,
+						"source_warehouse": "_Test Warehouse - _TC",
+						"operation": operation,
+					},
+				)
+			bom.insert(ignore_permissions=True)
+			bom.submit()
+			frappe.set_value("Item", fg_item, "default_bom", bom.name)
+
+		planned_start = add_to_date(now_datetime(), days=5)
+		po = create_purchase_order(item_code=rm_item, qty=1, do_not_save=True)
+		po.schedule_date = add_to_date(nowdate(), days=6)
+		po.items[0].schedule_date = add_to_date(nowdate(), days=6)
+		po.insert()
+		po.submit()
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=planned_start,
+			do_not_submit=1,
+		)
+
+		rows = sorted(plan.mr_items, key=lambda row: row.required_at)
+		self.assertEqual([row.quantity for row in rows], [1.0, 0.0])
+		self.assertEqual([row.allocated_qty for row in rows], [0.0, 1.0])
+		self.assertEqual(rows[0].item_code, rows[1].item_code)
+		self.assertNotEqual(getdate(rows[0].required_at), getdate(rows[1].required_at))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_operation_phased_schedule_matches_work_order_operation_timing(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		op_one = "Time Phased Schedule Match Operation 1"
+		op_two = "Time Phased Schedule Match Operation 2"
+		bom = _make_operation_bom(
+			item=fg_item,
+			quantity=2,
+			operations=[
+				{"operation": op_one, "time_in_mins": 30, "sequence_id": 1, "fixed_time": 0},
+				{"operation": op_two, "time_in_mins": 120, "sequence_id": 2, "fixed_time": 1},
+			],
+			raw_materials=[{"item_code": rm_item, "operation": op_one}],
+		)
+		planned_start = get_datetime(add_to_date(now_datetime(), days=4))
+		planned_qty = 6
+
+		schedule = build_operation_schedule_for_planning(
+			"_Test Company", bom.name, planned_qty, planned_start_at=planned_start
+		)
+		work_order = frappe.get_doc(
+			{
+				"doctype": "Work Order",
+				"company": "_Test Company",
+				"production_item": fg_item,
+				"bom_no": bom.name,
+				"qty": planned_qty,
+				"stock_uom": "Nos",
+				"planned_start_date": planned_start,
+				"use_multi_level_bom": 0,
+				"source_warehouse": "_Test Warehouse - _TC",
+				"wip_warehouse": "_Test Warehouse 1 - _TC",
+				"fg_warehouse": "_Test Warehouse - _TC",
+			}
+		)
+		work_order.set_work_order_operations()
+		for idx, row in enumerate(work_order.operations):
+			work_order.set_operation_start_end_time(row, idx)
+
+		self.assertEqual(len(schedule.operations), len(work_order.operations))
+		for scheduled_operation, work_order_operation in zip(schedule.operations, work_order.operations):
+			self.assertEqual(scheduled_operation.operation, work_order_operation.operation)
+			self.assertEqual(
+				get_datetime(scheduled_operation.planned_start_time),
+				get_datetime(work_order_operation.planned_start_time),
+			)
+			self.assertEqual(
+				get_datetime(scheduled_operation.planned_end_time),
+				get_datetime(work_order_operation.planned_end_time),
+			)
+
+	def test_operation_phased_mrp_subassembly_raw_material_uses_subassembly_routing(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		subassembly_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Manufacture",
+			}
+		).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		parent_operation = "Time Phased Parent Assembly Operation"
+		child_operation = "Time Phased Child Routing Operation"
+		child_bom = _make_operation_bom(
+			item=subassembly_item,
+			operations=[
+				{"operation": child_operation, "time_in_mins": 1440, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[{"item_code": rm_item, "operation": child_operation}],
+		)
+		_make_operation_bom(
+			item=fg_item,
+			operations=[
+				{"operation": parent_operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[
+				{"item_code": subassembly_item, "operation": parent_operation, "bom_no": child_bom.name}
+			],
+		)
+		planned_start = get_datetime(add_to_date(now_datetime(), days=10))
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=planned_start,
+			skip_getting_mr_items=True,
+			do_not_save=1,
+		)
+		plan.po_items[0].include_exploded_items = 1
+		mr_items = [frappe._dict(row) for row in get_items_for_material_requests(plan.as_dict())]
+
+		row = next(row for row in mr_items if row.item_code == rm_item)
+		trace = json.loads(row.requirement_event_trace)
+		self.assertLess(get_datetime(row.required_at), planned_start)
+		self.assertEqual(row.schedule_confidence, "EXACT_OPERATION")
+		self.assertEqual(trace[0]["parent_item_code"], subassembly_item)
+		self.assertEqual(trace[0]["bom_no"], child_bom.name)
+
+	def test_operation_phased_mrp_transfers_on_hand_non_target_stock(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		target_warehouse = create_warehouse("Time Phased Transfer Target", company="_Test Company")
+		alternate_warehouse = create_warehouse("Time Phased Transfer Source", company="_Test Company")
+		make_stock_entry(item_code=rm_item, qty=2, rate=100, target=alternate_warehouse)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=2,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=3),
+			do_not_submit=1,
+		)
+		plan.for_warehouse = target_warehouse
+
+		items = [
+			frappe._dict(row)
+			for row in get_items_for_material_requests(
+				plan.as_dict(), warehouses=[{"warehouse": alternate_warehouse}]
+			)
+		]
+
+		self.assertEqual(len(items), 1)
+		self.assertEqual(items[0].item_code, rm_item)
+		self.assertEqual(items[0].quantity, 2.0)
+		self.assertEqual(items[0].material_request_type, "Material Transfer")
+		self.assertEqual(items[0].from_warehouse, alternate_warehouse)
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_operation_phased_mrp_safety_stock_is_netted_as_dated_demand(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"safety_stock": 2,
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		make_stock_entry(item_code=rm_item, qty=3, rate=100, target="_Test Warehouse - _TC")
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		plan.include_safety_stock = 1
+		items = [frappe._dict(row) for row in get_items_for_material_requests(plan.as_dict())]
+
+		self.assertEqual(len(items), 1)
+		row = items[0]
+		trace = json.loads(row.requirement_event_trace)
+		self.assertEqual(row.item_code, rm_item)
+		self.assertEqual(row.required_bom_qty, 1.0)
+		self.assertEqual(row.quantity, 0.0)
+		self.assertEqual(row.allocated_qty, 3.0)
+		self.assertTrue(any(event["bom_path"].endswith("/safety-stock") for event in trace))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_operation_phased_mrp_missing_operation_mapping_records_fallback(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		operation = "Time Phased Fallback Operation"
+		_make_operation_bom(
+			item=fg_item,
+			operations=[{"operation": operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}],
+			raw_materials=[{"item_code": rm_item}],
+		)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			do_not_submit=1,
+		)
+
+		row = plan.mr_items[0]
+		trace = json.loads(row.requirement_event_trace)
+		self.assertEqual(row.item_code, rm_item)
+		self.assertEqual(row.schedule_confidence, "BOM_NODE_START_CONSERVATIVE")
+		self.assertEqual(trace[0]["fallback_reason"], "No matching BOM operation")
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_mrp_proposals_use_sales_order_delivery_date_as_finish_anchor(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		operation = "MRP Backward SO Anchor Operation"
+		_make_operation_bom(
+			item=fg_item,
+			operations=[{"operation": operation, "time_in_mins": 120, "sequence_id": 1, "fixed_time": 1}],
+			raw_materials=[{"item_code": rm_item, "operation": operation}],
+		)
+
+		so = make_sales_order(item_code=fg_item, qty=1)
+		plan = create_production_plan(
+			company=so.company,
+			sales_order=so,
+			get_items_from="Sales Order",
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		plan.po_items[0].planned_start_date = add_to_date(now_datetime(), days=1)
+
+		plan.get_mrp_proposals()
+		root = next(row for row in plan.mrp_work_order_proposals if row.item_code == fg_item)
+
+		self.assertEqual(root.schedule_anchor_type, "Backward From Due Date")
+		self.assertEqual(root.schedule_anchor_source, "Sales Order Item.delivery_date")
+		self.assertEqual(root.schedule_anchor_confidence, "EXACT_DUE_DATE")
+		self.assertEqual(cint(root.schedule_anchor_normalised_from_date), 1)
+		self.assertEqual(get_datetime(root.planned_end_at), get_datetime(root.schedule_anchor_at))
+		self.assertEqual(getdate(root.planned_end_at), getdate(so.items[0].delivery_date))
+		self.assertLess(get_datetime(root.planned_start_at), get_datetime(root.planned_end_at))
+		self.assertNotEqual(getdate(root.planned_end_at), getdate(plan.po_items[0].planned_start_date))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_mrp_proposals_fall_back_to_planned_start_without_due_date(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		operation = "MRP Fallback Planned Start Operation"
+		_make_operation_bom(
+			item=fg_item,
+			operations=[{"operation": operation, "time_in_mins": 90, "sequence_id": 1, "fixed_time": 1}],
+			raw_materials=[{"item_code": rm_item, "operation": operation}],
+		)
+		planned_start = add_to_date(now_datetime(), days=30)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=planned_start,
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+
+		plan.get_mrp_proposals()
+		root = next(row for row in plan.mrp_work_order_proposals if row.item_code == fg_item)
+
+		self.assertEqual(root.schedule_anchor_type, "Forward From Planned Start")
+		self.assertEqual(root.schedule_anchor_source, "Fallback Planned Start")
+		self.assertEqual(root.schedule_anchor_confidence, "FALLBACK_START_ANCHOR")
+		self.assertEqual(get_datetime(root.planned_start_at), get_datetime(planned_start))
+		self.assertGreater(get_datetime(root.planned_end_at), get_datetime(root.planned_start_at))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_mrp_child_work_order_due_uses_parent_consuming_operation_start(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		subassembly_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Manufacture",
+			}
+		).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		parent_operation = "MRP Backward Parent Consuming Operation"
+		child_operation = "MRP Backward Child Operation"
+		child_bom = _make_operation_bom(
+			item=subassembly_item,
+			operations=[
+				{"operation": child_operation, "time_in_mins": 120, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[{"item_code": rm_item, "operation": child_operation}],
+		)
+		_make_operation_bom(
+			item=fg_item,
+			operations=[
+				{"operation": parent_operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[
+				{"item_code": subassembly_item, "operation": parent_operation, "bom_no": child_bom.name}
+			],
+		)
+
+		so = make_sales_order(item_code=fg_item, qty=1)
+		plan = create_production_plan(
+			company=so.company,
+			sales_order=so,
+			get_items_from="Sales Order",
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		plan.po_items[0].include_exploded_items = 1
+
+		plan.get_mrp_proposals()
+		parent_operation_row = next(
+			row
+			for row in plan.mrp_operation_proposals
+			if row.item_code == fg_item and row.operation == parent_operation
+		)
+		child_proposal = next(row for row in plan.mrp_work_order_proposals if row.item_code == subassembly_item)
+
+		self.assertEqual(child_proposal.schedule_anchor_type, "Backward From Due Date")
+		self.assertEqual(child_proposal.schedule_anchor_source, "Parent Requirement")
+		self.assertEqual(get_datetime(child_proposal.required_at), get_datetime(parent_operation_row.planned_start_at))
+		self.assertEqual(get_datetime(child_proposal.planned_end_at), get_datetime(parent_operation_row.planned_start_at))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_mrp_long_purchase_lead_time_flags_late_release(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		frappe.delete_doc("Item Lead Time", rm_item, ignore_missing=True, force=True)
+		frappe.get_doc(
+			{
+				"doctype": "Item Lead Time",
+				"item_code": rm_item,
+				"purchase_time": 30,
+				"buffer_time": 0,
+			}
+		).insert(ignore_permissions=True)
+		operation = "MRP Late Purchase Release Operation"
+		_make_operation_bom(
+			item=fg_item,
+			operations=[{"operation": operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}],
+			raw_materials=[{"item_code": rm_item, "operation": operation}],
+		)
+
+		so = make_sales_order(item_code=fg_item, qty=1)
+		plan = create_production_plan(
+			company=so.company,
+			sales_order=so,
+			get_items_from="Sales Order",
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		rows = get_items_for_material_requests(plan.as_dict())
+		row = next(row for row in rows if row.get("item_code") == rm_item)
+		trace = json.loads(row.requirement_event_trace)
+
+		self.assertEqual(row.schedule_anchor_type, "Backward From Due Date")
+		self.assertEqual(row.schedule_timing_status, "Late Release")
+		self.assertEqual(trace[0]["schedule_timing_status"], "Late Release")
+		self.assertLess(get_datetime(row.release_at), get_datetime(row.earliest_start_at))
+		self.assertIn("Procurement should start before", row.late_release_reason)
+
+		frappe.delete_doc("Production Plan", plan.name)
+		frappe.delete_doc("Item Lead Time", rm_item, ignore_missing=True, force=True)
+
+	def test_mrp_proposals_create_idempotent_draft_work_orders(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		subassembly_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Manufacture",
+			}
+		).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		parent_operation = "MRP Proposal Parent Assembly Operation"
+		child_operation = "MRP Proposal Child Routing Operation"
+		child_bom = _make_operation_bom(
+			item=subassembly_item,
+			operations=[
+				{"operation": child_operation, "time_in_mins": 120, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[{"item_code": rm_item, "operation": child_operation}],
+		)
+		_make_operation_bom(
+			item=fg_item,
+			operations=[
+				{"operation": parent_operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[
+				{"item_code": subassembly_item, "operation": parent_operation, "bom_no": child_bom.name}
+			],
+		)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=2,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		plan.po_items[0].include_exploded_items = 1
+
+		result = plan.get_mrp_proposals()
+		proposal_items = {row.item_code for row in plan.mrp_work_order_proposals}
+		self.assertIn(fg_item, proposal_items)
+		self.assertIn(subassembly_item, proposal_items)
+		self.assertTrue(result.operation_proposals)
+		self.assertTrue(
+			all(row.schedule_confidence == "EXACT_OPERATION" for row in plan.mrp_work_order_proposals)
+		)
+
+		work_orders = plan.create_draft_work_orders_from_mrp_proposals()
+		self.assertEqual(len(work_orders), 2)
+		for work_order in work_orders:
+			wo_doc = frappe.get_doc("Work Order", work_order)
+			self.assertEqual(wo_doc.docstatus, 0)
+			self.assertEqual(wo_doc.production_plan, plan.name)
+			self.assertTrue(wo_doc.mrp_work_order_proposal_id)
+			self.assertTrue(wo_doc.mrp_run_id)
+
+		self.assertFalse(plan.create_draft_work_orders_from_mrp_proposals())
+
+		for work_order in work_orders:
+			frappe.delete_doc("Work Order", work_order, force=1)
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_mrp_gantt_data_maps_proposals_and_material_requirements(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		subassembly_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Manufacture",
+			}
+		).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		frappe.delete_doc("Item Lead Time", rm_item, ignore_missing=True, force=True)
+		frappe.get_doc(
+			{
+				"doctype": "Item Lead Time",
+				"item_code": rm_item,
+				"purchase_time": 3,
+				"buffer_time": 1,
+			}
+		).insert(ignore_permissions=True)
+		parent_operation = "MRP Gantt Parent Assembly Operation"
+		child_operation = "MRP Gantt Child Routing Operation"
+		child_bom = _make_operation_bom(
+			item=subassembly_item,
+			operations=[
+				{"operation": child_operation, "time_in_mins": 120, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[{"item_code": rm_item, "operation": child_operation}],
+		)
+		_make_operation_bom(
+			item=fg_item,
+			operations=[
+				{"operation": parent_operation, "time_in_mins": 60, "sequence_id": 1, "fixed_time": 1}
+			],
+			raw_materials=[
+				{"item_code": subassembly_item, "operation": parent_operation, "bom_no": child_bom.name}
+			],
+		)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=2,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		plan.po_items[0].include_exploded_items = 1
+		for row in get_items_for_material_requests(plan.as_dict()):
+			plan.append("mr_items", row)
+		plan.set_material_requirement_events_from_mr_items()
+		plan.get_mrp_proposals()
+
+		payload = plan.get_mrp_gantt_data()
+		tasks = payload.tasks
+		task_ids = [task.id for task in tasks]
+		self.assertEqual(payload.summary.work_order_tasks, 2)
+		self.assertEqual(payload.summary.operation_tasks, 2)
+		self.assertEqual(payload.summary.material_tasks, 1)
+		self.assertEqual(len(task_ids), len(set(task_ids)))
+		self.assertFalse(payload.warnings)
+		self.assertTrue(payload.range.start)
+		self.assertTrue(payload.range.end)
+
+		for task in tasks:
+			self.assertTrue(task.start)
+			self.assertTrue(task.end)
+			self.assertLessEqual(get_datetime(task.start), get_datetime(task.end))
+			self.assertIn(task.type, {"work_order", "operation", "material"})
+			self.assertTrue(task.source_doctype)
+
+		material_task = next(task for task in tasks if task.type == "material")
+		self.assertEqual(material_task.meta.item_code, rm_item)
+		self.assertEqual(material_task.schedule_confidence, "EXACT_OPERATION")
+		self.assertIn("coverage-shortage", material_task.custom_class)
+		self.assertTrue(material_task.meta.operation_proposal_id)
+		self.assertEqual(material_task.meta.lead_time_days, 4)
+		self.assertEqual(material_task.meta.lead_time_source, "Item Lead Time")
+		self.assertEqual(
+			get_datetime(material_task.start),
+			get_datetime(material_task.meta.required_at) - relativedelta(days=4),
+		)
+
+		operation_tasks = [task for task in tasks if task.type == "operation"]
+		self.assertTrue(operation_tasks)
+		self.assertTrue(all("coverage-" not in task.custom_class for task in operation_tasks))
+		for operation_task in operation_tasks:
+			preceding_work_order_tasks = [
+				task for task in tasks[: tasks.index(operation_task)] if task.type == "work_order"
+			]
+			self.assertTrue(preceding_work_order_tasks)
+			self.assertEqual(
+				preceding_work_order_tasks[-1].source_id,
+				operation_task.meta.work_order_proposal_id,
+			)
+
+		preceding_operation_tasks = [
+			task for task in tasks[: tasks.index(material_task)] if task.type == "operation"
+		]
+		self.assertTrue(preceding_operation_tasks)
+		self.assertEqual(
+			preceding_operation_tasks[-1].source_id,
+			material_task.meta.operation_proposal_id,
+		)
+
+		frappe.delete_doc("Production Plan", plan.name)
+		frappe.delete_doc("Item Lead Time", rm_item, ignore_missing=True, force=True)
+
+	def test_mrp_gantt_groups_operation_rows_under_own_work_order(self):
+		doc = frappe._dict(
+			{
+				"name": "MRP-GANTT-GROUPING-TEST",
+				"mrp_work_order_proposals": [
+					{
+						"proposal_id": "WO-A",
+						"item_code": "Grouped Work Order A",
+						"planned_start_at": "2026-01-01 08:00:00",
+						"planned_end_at": "2026-01-01 18:00:00",
+						"shortage_qty": 1,
+						"proposal_status": "Open",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+					{
+						"proposal_id": "WO-B",
+						"item_code": "Grouped Work Order B",
+						"planned_start_at": "2026-01-01 09:00:00",
+						"planned_end_at": "2026-01-01 12:00:00",
+						"shortage_qty": 1,
+						"proposal_status": "Open",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+				],
+				"mrp_operation_proposals": [
+					{
+						"proposal_id": "OP-A1",
+						"work_order_proposal_id": "WO-A",
+						"item_code": "Grouped Work Order A",
+						"operation": "A First Operation",
+						"sequence_id": 1,
+						"operation_row_id": 1,
+						"planned_start_at": "2026-01-01 08:00:00",
+						"planned_end_at": "2026-01-01 10:00:00",
+						"schedule_status": "Calculated Plan",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+					{
+						"proposal_id": "OP-B1",
+						"work_order_proposal_id": "WO-B",
+						"item_code": "Grouped Work Order B",
+						"operation": "B First Operation",
+						"sequence_id": 1,
+						"operation_row_id": 1,
+						"planned_start_at": "2026-01-01 09:00:00",
+						"planned_end_at": "2026-01-01 10:00:00",
+						"schedule_status": "Calculated Plan",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+					{
+						"proposal_id": "OP-A2",
+						"work_order_proposal_id": "WO-A",
+						"item_code": "Grouped Work Order A",
+						"operation": "A Second Operation",
+						"sequence_id": 2,
+						"operation_row_id": 2,
+						"planned_start_at": "2026-01-01 11:00:00",
+						"planned_end_at": "2026-01-01 12:00:00",
+						"schedule_status": "Calculated Plan",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+				],
+				"material_requirement_events": [
+					{
+						"name": "MAT-A1",
+						"item_code": "Grouped Material A1",
+						"bom_no": None,
+						"bom_path": None,
+						"operation": "A First Operation",
+						"operation_row_id": 1,
+						"required_at": "2026-01-01 08:30:00",
+						"required_qty": 1,
+						"shortage_qty": 1,
+						"material_request_type": "Purchase",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+					{
+						"name": "MAT-A2",
+						"item_code": "Grouped Material A2",
+						"bom_no": None,
+						"bom_path": None,
+						"operation": "A Second Operation",
+						"operation_row_id": 2,
+						"required_at": "2026-01-01 11:30:00",
+						"required_qty": 1,
+						"shortage_qty": 1,
+						"material_request_type": "Purchase",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+					{
+						"name": "MAT-B1",
+						"item_code": "Grouped Material B1",
+						"bom_no": None,
+						"bom_path": None,
+						"operation": "B First Operation",
+						"operation_row_id": 1,
+						"required_at": "2026-01-01 09:30:00",
+						"required_qty": 1,
+						"shortage_qty": 1,
+						"material_request_type": "Purchase",
+						"schedule_confidence": "EXACT_OPERATION",
+					},
+				],
+				"mr_items": [],
+			}
+		)
+		for row in doc.mrp_work_order_proposals:
+			row["bom_no"] = row["item_code"]
+			row["bom_path"] = row["item_code"]
+		for row in doc.mrp_operation_proposals:
+			row["bom_no"] = row["item_code"]
+		for row in doc.material_requirement_events:
+			if row["name"] == "MAT-B1":
+				row["bom_no"] = "Grouped Work Order B"
+				row["bom_path"] = "Grouped Work Order B"
+				row["parent_item_code"] = "Grouped Work Order B"
+			else:
+				row["bom_no"] = "Grouped Work Order A"
+				row["bom_path"] = "Grouped Work Order A"
+				row["parent_item_code"] = "Grouped Work Order A"
+
+		payload = get_mrp_gantt_data_for_production_plan(doc)
+		ordered_rows = [(task.type, task.source_id) for task in payload.tasks]
+
+		self.assertEqual(
+			ordered_rows,
+			[
+				("work_order", "WO-A"),
+				("operation", "OP-A1"),
+				("material", "MAT-A1"),
+				("operation", "OP-A2"),
+				("material", "MAT-A2"),
+				("work_order", "WO-B"),
+				("operation", "OP-B1"),
+				("material", "MAT-B1"),
+			],
+		)
+		self.assertEqual(payload.range.start, "2026-01-01 08:00:00")
+		self.assertEqual(payload.range.end, "2026-01-01 18:00:00")
+
+	def test_operation_phased_mrp_skip_subassembly_without_rows_remains_date_aware(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"default_material_request_type": "Purchase",
+			}
+		).name
+		op_early = "Time Phased Skip Flag Early Operation"
+		op_late = "Time Phased Skip Flag Late Operation"
+		_make_operation_bom(
+			item=fg_item,
+			operations=[
+				{"operation": op_early, "time_in_mins": 1440, "sequence_id": 1, "fixed_time": 1},
+				{"operation": op_late, "time_in_mins": 60, "sequence_id": 2, "fixed_time": 1},
+			],
+			raw_materials=[
+				{"item_code": rm_item, "operation": op_early},
+				{"item_code": rm_item, "operation": op_late},
+			],
+		)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=1,
+			stock_uom="Nos",
+			ignore_existing_ordered_qty=1,
+			skip_available_sub_assembly_item=1,
+			planned_start_date=add_to_date(now_datetime(), days=2),
+			do_not_submit=1,
+		)
+
+		rows = sorted(plan.mr_items, key=lambda row: row.required_at)
+		self.assertEqual(len(rows), 2)
+		self.assertEqual(sum(row.required_bom_qty for row in rows), 2.0)
+		self.assertTrue(all(row.required_at for row in rows))
+		self.assertTrue(all(row.requirement_event_trace for row in rows))
+		self.assertNotEqual(getdate(rows[0].required_at), getdate(rows[1].required_at))
+
+		frappe.delete_doc("Production Plan", plan.name)
+
+	def test_all_eligible_mrp_scope_excludes_warehouse(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+
+		eligible_warehouse = create_warehouse("Eligible MRP Warehouse", company="_Test Company")
+		excluded_warehouse = create_warehouse("Excluded MRP Warehouse", company="_Test Company")
+		target_warehouse = create_warehouse("MRP Target Warehouse", company="_Test Company")
+
+		frappe.db.set_value("Warehouse", excluded_warehouse, "include_in_mrp", 0)
+
+		make_stock_entry(item_code=rm_item, qty=5, rate=100, target=eligible_warehouse)
+		make_stock_entry(item_code=rm_item, qty=50, rate=100, target=excluded_warehouse)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		plan = create_production_plan(item_code=fg_item, planned_qty=10, stock_uom="Nos", do_not_submit=1)
+		plan.for_warehouse = target_warehouse
+		plan.mrp_warehouse_scope = "All Eligible Warehouses"
+
+		items = [frappe._dict(row) for row in get_items_for_material_requests(plan.as_dict())]
+		transfer_qty = sum(row.quantity for row in items if row.material_request_type == "Material Transfer")
+		purchase_qty = sum(row.quantity for row in items if row.material_request_type == "Purchase")
+
+		self.assertEqual(transfer_qty, 5.0)
+		self.assertEqual(purchase_qty, 5.0)
+		self.assertTrue(all(row.get("from_warehouse") != excluded_warehouse for row in items))
+
+	def test_selected_mrp_scope_limits_transfer_warehouses(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+
+		selected_warehouse = create_warehouse("Selected Scope Warehouse", company="_Test Company")
+		ignored_warehouse = create_warehouse("Ignored Scope Warehouse", company="_Test Company")
+		target_warehouse = create_warehouse("Selected Scope Target Warehouse", company="_Test Company")
+
+		make_stock_entry(item_code=rm_item, qty=5, rate=100, target=selected_warehouse)
+		make_stock_entry(item_code=rm_item, qty=5, rate=100, target=ignored_warehouse)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		plan = create_production_plan(item_code=fg_item, planned_qty=10, stock_uom="Nos", do_not_submit=1)
+		plan.for_warehouse = target_warehouse
+		plan.mrp_warehouse_scope = "Selected Warehouses"
+		plan.append("warehouses", {"warehouse": selected_warehouse})
+
+		items = [frappe._dict(row) for row in get_items_for_material_requests(plan.as_dict())]
+		transfer_qty = sum(row.quantity for row in items if row.material_request_type == "Material Transfer")
+		purchase_qty = sum(row.quantity for row in items if row.material_request_type == "Purchase")
+
+		self.assertEqual(transfer_qty, 5.0)
+		self.assertEqual(purchase_qty, 5.0)
+		self.assertTrue(all(row.get("from_warehouse") != ignored_warehouse for row in items))
+
+	def test_mrp_scope_rejects_invalid_selected_and_override_warehouses(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse="_Test Warehouse - _TC")
+
+		target_warehouse = create_warehouse("MRP Validation Target Warehouse", company="_Test Company")
+		disabled_warehouse = create_warehouse("Disabled MRP Scope Warehouse", company="_Test Company")
+		excluded_warehouse = create_warehouse("Excluded MRP Scope Validation Warehouse", company="_Test Company")
+		frappe.db.set_value("Warehouse", disabled_warehouse, "disabled", 1)
+		frappe.db.set_value("Warehouse", excluded_warehouse, "include_in_mrp", 0)
+
+		plan = create_production_plan(item_code=fg_item, planned_qty=10, stock_uom="Nos", do_not_submit=1)
+		plan.for_warehouse = target_warehouse
+		plan.mrp_warehouse_scope = "Selected Warehouses"
+
+		invalid_warehouses = [
+			"Stores - _TC1",
+			"_Test Warehouse Group - _TC",
+			disabled_warehouse,
+			excluded_warehouse,
+		]
+		for warehouse in invalid_warehouses:
+			plan.set("warehouses", [])
+			plan.append("warehouses", {"warehouse": warehouse})
+			self.assertRaises(frappe.ValidationError, get_items_for_material_requests, plan.as_dict())
+
+		plan.mrp_warehouse_scope = "For Warehouse"
+		plan.set("warehouses", [])
+		self.assertRaises(
+			frappe.ValidationError,
+			get_items_for_material_requests,
+			plan.as_dict(),
+			[{"warehouse": excluded_warehouse}],
+		)
+
+	def test_all_eligible_mrp_scope_skips_subassembly_work_order_when_other_warehouse_has_stock(self):
+		from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		bom_tree = {
+			"Scope FG For SUB Test": {
+				"Scope SubAssembly For SUB Test": {"Scope Child Part For SUB Test": {}},
+			}
+		}
+
+		parent_bom = create_nested_bom(bom_tree, prefix="")
+		target_warehouse = create_warehouse("Scope Sub Assembly Target", company="_Test Company")
+		alternate_warehouse = create_warehouse("Scope Sub Assembly Supply", company="_Test Company")
+		make_stock_entry(
+			item_code="Scope SubAssembly For SUB Test",
+			qty=10,
+			rate=100,
+			target=alternate_warehouse,
+		)
+
+		plan = create_production_plan(
+			item_code=parent_bom.item,
+			planned_qty=10,
+			ignore_existing_ordered_qty=1,
+			do_not_submit=1,
+			skip_available_sub_assembly_item=1,
+			warehouse="_Test Warehouse - _TC",
+			sub_assembly_warehouse=target_warehouse,
+		)
+		plan.mrp_warehouse_scope = "All Eligible Warehouses"
+
+		plan.get_sub_assembly_items()
+		self.assertEqual(len(plan.sub_assembly_items), 1)
+		self.assertEqual(plan.sub_assembly_items[0].production_item, "Scope SubAssembly For SUB Test")
+		self.assertEqual(plan.sub_assembly_items[0].qty, 0)
+		self.assertFalse(get_items_for_material_requests(plan.as_dict()))
+
+	def test_for_warehouse_scope_checks_only_subassembly_warehouse_for_subassembly_stock(self):
+		from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		bom_tree = {
+			"Default Scope FG For SUB Test": {
+				"Default Scope SubAssembly For SUB Test": {"Default Scope Child Part For SUB Test": {}},
+			}
+		}
+
+		parent_bom = create_nested_bom(bom_tree, prefix="")
+		for_warehouse = create_warehouse("Default Scope For Warehouse", company="_Test Company")
+		sub_assembly_warehouse = create_warehouse(
+			"Default Scope Sub Assembly Target", company="_Test Company"
+		)
+		make_stock_entry(
+			item_code="Default Scope SubAssembly For SUB Test",
+			qty=10,
+			rate=100,
+			target=for_warehouse,
+		)
+
+		plan = create_production_plan(
+			item_code=parent_bom.item,
+			planned_qty=10,
+			do_not_submit=1,
+			skip_available_sub_assembly_item=1,
+			for_warehouse=for_warehouse,
+			sub_assembly_warehouse=sub_assembly_warehouse,
+		)
+
+		plan.get_sub_assembly_items()
+
+		self.assertEqual(len(plan.sub_assembly_items), 1)
+		self.assertEqual(plan.sub_assembly_items[0].production_item, "Default Scope SubAssembly For SUB Test")
+		self.assertEqual(plan.sub_assembly_items[0].qty, 10)
+
 	def test_unreserve_qty_on_closing_of_pp(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 		from erpnext.stock.utils import get_or_make_bin
@@ -2795,6 +3932,70 @@ class TestProductionPlan(ERPNextTestSuite):
 			f"Expected RM qty=2 (1 per FG via shared phantom BOM), got {rm_total_qty}. "
 			"The phantom BOM was not re-exploded for the second po_item.",
 		)
+
+
+def _ensure_time_phased_operation(operation, workstation_type="Time Phased MRP Workstation Type"):
+	if not frappe.db.exists("Workstation Type", workstation_type):
+		frappe.get_doc({"doctype": "Workstation Type", "workstation_type": workstation_type}).insert()
+
+	if not frappe.db.exists("Operation", operation):
+		frappe.get_doc({"doctype": "Operation", "name": operation}).insert()
+
+	return workstation_type
+
+
+def _make_operation_bom(item, operations, raw_materials, quantity=1, company="_Test Company"):
+	bom = frappe.get_doc(
+		{
+			"doctype": "BOM",
+			"is_default": 1,
+			"item": item,
+			"quantity": quantity,
+			"currency": "USD",
+			"company": company,
+			"with_operations": 1,
+		}
+	)
+
+	for operation in operations:
+		operation = frappe._dict(operation)
+		workstation_type = _ensure_time_phased_operation(
+			operation.operation, operation.get("workstation_type") or "Time Phased MRP Workstation Type"
+		)
+		bom.append(
+			"operations",
+			{
+				"operation": operation.operation,
+				"time_in_mins": operation.time_in_mins,
+				"sequence_id": operation.sequence_id,
+				"fixed_time": operation.get("fixed_time", 1),
+				"workstation_type": workstation_type,
+				"supplier": operation.get("supplier") or "_Test Supplier",
+			},
+		)
+
+	for raw_material in raw_materials:
+		raw_material = frappe._dict(raw_material)
+		item_doc = frappe.get_doc("Item", raw_material.item_code)
+		row = {
+			"item_code": raw_material.item_code,
+			"qty": raw_material.get("qty") or 1.0,
+			"uom": item_doc.stock_uom,
+			"stock_uom": item_doc.stock_uom,
+			"rate": item_doc.valuation_rate or 100,
+			"source_warehouse": raw_material.get("source_warehouse") or "_Test Warehouse - _TC",
+		}
+		if raw_material.get("operation"):
+			row["operation"] = raw_material.operation
+		if raw_material.get("bom_no"):
+			row["bom_no"] = raw_material.bom_no
+
+		bom.append("items", row)
+
+	bom.insert(ignore_permissions=True)
+	bom.submit()
+	frappe.set_value("Item", item, "default_bom", bom.name)
+	return bom
 
 
 def create_production_plan(**args):
