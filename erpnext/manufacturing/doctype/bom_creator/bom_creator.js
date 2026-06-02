@@ -238,10 +238,12 @@ frappe.ui.form.on("BOM Creator Item", {
 
 erpnext.bom.BomConfigurator = class BomConfigurator extends erpnext.TransactionController {
 	conversion_rate(doc) {
+		const current_doc = doc || this.frm.doc;
+
 		if (this.frm.doc.currency === this.get_company_currency()) {
 			this.frm.set_value("conversion_rate", 1.0);
 		} else {
-			erpnext.bom.update_cost(doc);
+			erpnext.bom.update_cost(current_doc);
 		}
 	}
 
