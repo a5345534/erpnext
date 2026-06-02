@@ -20,6 +20,7 @@ from frappe.utils import (
 	to_timedelta,
 )
 
+from erpnext.manufacturing.utils import get_default_internal_supplier
 from erpnext.support.doctype.issue.issue import get_holidays
 
 
@@ -59,6 +60,7 @@ class Workstation(Document):
 		production_capacity: DF.Int
 		status: DF.Literal["Production", "Off", "Idle", "Problem", "Maintenance", "Setup"]
 		total_working_hours: DF.Float
+		supplier: DF.Link
 		warehouse: DF.Link | None
 		working_hours: DF.Table[WorkstationWorkingHour]
 		workstation_costs: DF.Table[WorkstationCost]
@@ -66,8 +68,26 @@ class Workstation(Document):
 		workstation_type: DF.Link | None
 	# end: auto-generated types
 
+	def before_validate(self):
+		self.set_capacity_supplier()
+
 	def validate(self):
 		self.validate_duplicate_operating_component()
+		if not self.supplier:
+			frappe.throw(_("Supplier is mandatory"))
+
+	def set_capacity_supplier(self):
+		if self.supplier:
+			return
+
+		company = None
+		if self.plant_floor:
+			company = frappe.get_cached_value("Plant Floor", self.plant_floor, "company")
+		elif self.warehouse:
+			company = frappe.get_cached_value("Warehouse", self.warehouse, "company")
+
+		if supplier := get_default_internal_supplier(company):
+			self.supplier = supplier
 
 	def validate_duplicate_operating_component(self):
 		components = []
@@ -481,6 +501,9 @@ def get_workstations(**kwargs):
 
 	if kwargs.workstation_type:
 		query = query.where(_workstation.workstation_type == kwargs.workstation_type)
+
+	if kwargs.supplier:
+		query = query.where(_workstation.supplier == kwargs.supplier)
 
 	if kwargs.workstation_status:
 		query = query.where(_workstation.status == kwargs.workstation_status)

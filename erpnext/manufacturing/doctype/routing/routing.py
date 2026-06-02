@@ -7,6 +7,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from erpnext.manufacturing.utils import get_workstation_supplier
+
 
 class Routing(Document):
 	# begin: auto-generated types
@@ -24,9 +26,16 @@ class Routing(Document):
 		routing_name: DF.Data | None
 	# end: auto-generated types
 
+	def before_validate(self):
+		self.set_operation_suppliers()
+
 	def validate(self):
 		self.calculate_operating_cost()
 		self.set_routing_id()
+
+	def set_operation_suppliers(self):
+		for row in self.operations:
+			row.supplier = row.supplier or get_workstation_supplier(row.workstation)
 
 	def on_update(self):
 		self.calculate_operating_cost()

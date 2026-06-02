@@ -10,10 +10,26 @@ from erpnext.manufacturing.doctype.workstation.workstation import (
 	WorkstationHolidayError,
 	check_if_within_operating_hours,
 )
+from erpnext.manufacturing.utils import get_default_internal_supplier
 from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestWorkstation(ERPNextTestSuite):
+	def test_sets_default_internal_supplier(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		warehouse = create_warehouse(f"Capacity Supplier {frappe.generate_hash(length=6)}", company="_Test Company")
+		doc = frappe.get_doc(
+			{
+				"doctype": "Workstation",
+				"workstation_name": f"_Test Supplier Default Workstation {frappe.generate_hash(length=6)}",
+				"warehouse": warehouse,
+			}
+		)
+		doc.insert()
+
+		self.assertEqual(doc.supplier, get_default_internal_supplier("_Test Company"))
+
 	def test_validate_timings(self):
 		check_if_within_operating_hours(
 			"_Test Workstation 1", "Operation 1", "2013-02-02 11:00:00", "2013-02-02 19:00:00"
@@ -128,6 +144,7 @@ def make_workstation(*args, **kwargs):
 			)
 
 		doc.workstation_type = args.get("workstation_type")
+		doc.supplier = args.get("supplier") or get_default_internal_supplier(args.get("company"))
 		doc.insert()
 
 		return doc

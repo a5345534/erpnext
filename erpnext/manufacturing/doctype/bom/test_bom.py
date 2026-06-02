@@ -27,6 +27,63 @@ class TestBOM(ERPNextTestSuite):
 	def setUp(self):
 		self.load_test_records("BOM")
 
+	def test_bom_operation_supplier_defaults_from_workstation(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		suffix = frappe.generate_hash(length=6)
+		workstation = f"_Test BOM Supplier Workstation {suffix}"
+		operation = f"_Test BOM Supplier Operation {suffix}"
+		fg_item = make_item(f"_Test BOM Supplier FG {suffix}", {"is_stock_item": 1}).name
+		rm_item = make_item(f"_Test BOM Supplier RM {suffix}", {"is_stock_item": 1}).name
+
+		make_workstation(workstation_name=workstation, company="_Test Company")
+		make_operation({"operation": operation, "workstation": workstation})
+
+		bom = make_bom(item=fg_item, raw_materials=[rm_item], with_operations=1, do_not_save=True)
+		bom.append(
+			"operations",
+			{
+				"operation": operation,
+				"workstation": workstation,
+				"time_in_mins": 30,
+			},
+		)
+		bom.insert()
+
+		self.assertEqual(bom.operations[0].supplier, get_default_internal_supplier("_Test Company"))
+
+	def test_subcontracted_bom_operation_rejects_internal_supplier(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		suffix = frappe.generate_hash(length=6)
+		workstation = f"_Test BOM Subcontract Workstation {suffix}"
+		operation = f"_Test BOM Subcontract Operation {suffix}"
+		fg_item = make_item(f"_Test BOM Subcontract FG {suffix}", {"is_stock_item": 1}).name
+		rm_item = make_item(f"_Test BOM Subcontract RM {suffix}", {"is_stock_item": 1}).name
+
+		make_workstation(workstation_name=workstation, company="_Test Company")
+		make_operation({"operation": operation, "workstation": workstation})
+
+		bom = make_bom(item=fg_item, raw_materials=[rm_item], with_operations=1, do_not_save=True)
+		bom.append(
+			"operations",
+			{
+				"operation": operation,
+				"workstation": workstation,
+				"supplier": get_default_internal_supplier("_Test Company"),
+				"is_subcontracted": 1,
+				"time_in_mins": 30,
+			},
+		)
+
+		self.assertRaises(frappe.ValidationError, bom.insert)
+
 	@timeout
 	def test_get_items(self):
 		from erpnext.manufacturing.doctype.bom.bom import get_bom_items_as_dict

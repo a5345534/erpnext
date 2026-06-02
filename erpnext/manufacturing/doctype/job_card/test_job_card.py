@@ -14,6 +14,7 @@ from erpnext.manufacturing.doctype.job_card.job_card import (
 	OverlapError,
 	make_corrective_job_card,
 	make_material_request,
+	make_subcontracting_po,
 )
 from erpnext.manufacturing.doctype.job_card.job_card import (
 	make_stock_entry as make_stock_entry_from_jc,
@@ -63,6 +64,176 @@ class TestJobCard(ERPNextTestSuite):
 				qty=item.required_qty * 2,
 				basic_rate=100,
 			)
+
+	def make_subcontracted_job_card_for_po(self):
+		from erpnext.controllers.tests.test_subcontracting_controller import make_service_item
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
+			create_subcontracting_bom,
+		)
+
+		suffix = frappe.generate_hash(length=6)
+		supplier = make_capacity_supplier(f"_Test JC Capacity Supplier {suffix}")
+		service_item = f"Subcontracted Service Item {suffix}"
+		finished_good = create_item(f"JC Subcontracted FG {suffix}", is_purchase_item=1)
+		finished_good.is_sub_contracted_item = 1
+		finished_good.save()
+		raw_material = create_item(f"JC Subcontracted RM {suffix}")
+		bom = make_bom(
+			item=finished_good.name,
+			source_warehouse="Stores - _TC",
+			raw_materials=[raw_material.name],
+		)
+
+		workstation = make_workstation(
+			workstation_name=f"_Test JC PO Workstation {suffix}", supplier=supplier
+		).name
+
+		make_service_item(service_item)
+		create_subcontracting_bom(
+			finished_good=finished_good.name,
+			finished_good_uom=finished_good.stock_uom,
+			finished_good_bom=bom.name,
+			service_item=service_item,
+			service_item_uom=frappe.get_cached_value("Item", service_item, "stock_uom"),
+		)
+
+		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		job_card.update(
+			{
+				"supplier": supplier,
+				"workstation": workstation,
+				"is_subcontracted": 1,
+				"finished_good": finished_good.name,
+				"semi_fg_bom": bom.name,
+				"target_warehouse": self.work_order.fg_warehouse,
+				"wip_warehouse": self.work_order.wip_warehouse,
+			}
+		)
+		job_card.save()
+
+		return job_card, supplier, finished_good
+
+	def test_subcontracted_job_card_rejects_internal_supplier(self):
+		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		job_card.is_subcontracted = 1
+
+		self.assertRaises(frappe.ValidationError, job_card.save)
+
+	def test_make_subcontracting_po_prefills_supplier(self):
+		job_card, supplier, finished_good = self.make_subcontracted_job_card_for_po()
+
+		po = make_subcontracting_po(job_card.name)
+
+		self.assertEqual(po.supplier, supplier)
+		self.assertTrue(po.is_subcontracted)
+		self.assertEqual(po.items[0].job_card, job_card.name)
+		self.assertEqual(po.items[0].fg_item, finished_good.name)
+
+	def test_make_subcontracting_po_rejects_invalid_source_job_cards(self):
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card.name)
+
+		frappe.db.set_value(
+			"Job Card",
+			job_card.name,
+			{"is_subcontracted": 1, "supplier": None},
+			update_modified=False,
+		)
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card.name)
+
+		frappe.db.set_value(
+			"Job Card",
+			job_card.name,
+			{
+				"is_subcontracted": 1,
+				"supplier": get_default_internal_supplier(self.work_order.company),
+			},
+			update_modified=False,
+		)
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card.name)
+
+	def test_make_subcontracting_po_rejects_duplicate_purchase_order(self):
+		job_card, supplier, finished_good = self.make_subcontracted_job_card_for_po()
+		po_name = f"_Test Duplicate JC PO {frappe.generate_hash(length=6)}"
+
+		po = frappe.get_doc(
+			{
+				"doctype": "Purchase Order",
+				"name": po_name,
+				"supplier": supplier,
+				"company": self.work_order.company,
+				"is_subcontracted": 1,
+				"transaction_date": today(),
+				"schedule_date": today(),
+			}
+		)
+		po.db_insert()
+
+		po_item = frappe.get_doc(
+			{
+				"doctype": "Purchase Order Item",
+				"parent": po.name,
+				"parenttype": "Purchase Order",
+				"parentfield": "items",
+				"idx": 1,
+				"item_code": finished_good.name,
+				"item_name": finished_good.item_name,
+				"schedule_date": today(),
+				"qty": 1,
+				"uom": finished_good.stock_uom,
+				"stock_uom": finished_good.stock_uom,
+				"conversion_factor": 1,
+				"rate": 0,
+				"amount": 0,
+				"fg_item": finished_good.name,
+				"job_card": job_card.name,
+			}
+		)
+		po_item.db_insert()
+
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card.name)
+
+	def test_job_card_available_workstation_filters_by_supplier(self):
+		from erpnext.manufacturing.doctype.workstation_type.test_workstation_type import (
+			create_workstation_type,
+		)
+
+		suffix = frappe.generate_hash(length=6)
+		workstation_type = f"JC Supplier Type {suffix}"
+		supplier_a = make_capacity_supplier(f"_Test JC Supplier A {suffix}")
+		supplier_b = make_capacity_supplier(f"_Test JC Supplier B {suffix}")
+		create_workstation_type(workstation_type=workstation_type)
+		workstation_a = make_workstation(
+			workstation_name=f"_Test JC Supplier A WS {suffix}",
+			workstation_type=workstation_type,
+			supplier=supplier_a,
+		).name
+		workstation_b = make_workstation(
+			workstation_name=f"_Test JC Supplier B WS {suffix}",
+			workstation_type=workstation_type,
+			supplier=supplier_b,
+		).name
+
+		job_card = frappe.new_doc("Job Card")
+		job_card.workstation_type = workstation_type
+		job_card.supplier = supplier_b
+		existing_time_logs = [
+			frappe._dict(
+				{
+					"from_time": "2024-01-01 08:00:00",
+					"to_time": "2024-01-01 09:00:00",
+					"workstation": workstation_a,
+				}
+			)
+		]
+
+		workstation_time = job_card.get_workstation_based_on_available_slot(existing_time_logs)
+
+		self.assertEqual(workstation_time.workstation, workstation_b)
 
 	def test_quality_inspection_mandatory_check(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
@@ -1079,6 +1250,22 @@ class TestJobCard(ERPNextTestSuite):
 
 		self.assertEqual(s.items[3].item_code, "_Test Item")
 		self.assertEqual(s.items[3].transfer_qty, 2)
+
+
+def make_capacity_supplier(supplier_name):
+	if supplier := frappe.db.exists("Supplier", supplier_name):
+		return supplier
+
+	doc = frappe.get_doc(
+		{
+			"doctype": "Supplier",
+			"supplier_name": supplier_name,
+			"supplier_type": "Company",
+			"supplier_group": "_Test Supplier Group",
+		}
+	)
+	doc.insert()
+	return doc.name
 
 
 def create_bom_with_multiple_operations():

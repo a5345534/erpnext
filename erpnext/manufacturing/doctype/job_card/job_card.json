@@ -33,6 +33,7 @@
   "backflush_from_wip_warehouse",
   "column_break_12",
   "workstation_type",
+  "supplier",
   "workstation",
   "target_warehouse",
   "section_break_8",
@@ -418,6 +419,13 @@
    "fieldtype": "Link",
    "label": "Workstation Type",
    "options": "Workstation Type"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "reqd": 1
   },
   {
    "fieldname": "expected_start_date",

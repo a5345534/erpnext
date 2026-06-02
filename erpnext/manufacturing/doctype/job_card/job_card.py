@@ -32,6 +32,13 @@ from erpnext.manufacturing.doctype.manufacturing_settings.manufacturing_settings
 	get_mins_between_operations,
 )
 from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_workstations
+from erpnext.manufacturing.utils import (
+	get_default_internal_supplier,
+	get_workstation_supplier,
+	resolve_capacity_supplier,
+	validate_capacity_provider,
+	validate_subcontracted_supplier,
+)
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
 	get_subcontracting_boms_for_finished_goods,
 )
@@ -115,6 +122,7 @@ class JobCard(Document):
 		secondary_items: DF.Table[JobCardSecondaryItem]
 		semi_fg_bom: DF.Link | None
 		sequence_id: DF.Int
+		supplier: DF.Link
 		serial_and_batch_bundle: DF.Link | None
 		serial_no: DF.SmallText | None
 		skip_material_transfer: DF.Check
@@ -156,6 +164,19 @@ class JobCard(Document):
 
 	def before_validate(self):
 		self.set_wip_warehouse()
+		self.set_capacity_supplier()
+
+	def set_capacity_supplier(self):
+		self.supplier = self.supplier or get_workstation_supplier(self.workstation)
+
+		if not self.supplier and self.operation_id:
+			self.supplier = frappe.get_cached_value("Work Order Operation", self.operation_id, "supplier")
+
+		if not self.supplier:
+			self.supplier = resolve_capacity_supplier(self.company, self.workstation, self.supplier)
+
+		if not self.supplier:
+			self.supplier = get_default_internal_supplier(self.company)
 
 	def validate(self):
 		self.validate_time_logs()
@@ -169,10 +190,16 @@ class JobCard(Document):
 			self.set_total_completed_qty_from_sub_operations()
 
 		self.validate_work_order()
+		self.validate_capacity_supplier()
 		self.set_employees()
 
 		if self.docstatus == 1:
 			self.validate_semi_finished_goods()
+
+	def validate_capacity_supplier(self):
+		row_label = _("Job Card for operation {0}").format(self.operation)
+		validate_capacity_provider(self.workstation, self.supplier, row_label)
+		validate_subcontracted_supplier(self.supplier, self.is_subcontracted, row_label)
 
 	def validate_semi_finished_goods(self):
 		if not self.track_semi_finished_goods:
@@ -459,6 +486,9 @@ class JobCard(Document):
 		if self.workstation_type:
 			query = query.where(jc.workstation_type == self.workstation_type)
 
+		if self.supplier:
+			query = query.where(jc.supplier == self.supplier)
+
 		if self.workstation:
 			query = query.where(jc.workstation == self.workstation)
 
@@ -504,7 +534,7 @@ class JobCard(Document):
 		return [job.get("name") for job in jobs] if jobs else []
 
 	def get_workstation_based_on_available_slot(self, existing_time_logs) -> dict:
-		workstations = get_workstations(self.workstation_type)
+		workstations = get_workstations(self.workstation_type, self.supplier)
 		if workstations:
 			busy_workstations = self.time_slot_wise_busy_workstations(existing_time_logs)
 			for time_slot in busy_workstations:
@@ -549,7 +579,7 @@ class JobCard(Document):
 		data = self.get_overlap_for(args)
 
 		if not self.workstation:
-			workstations = get_workstations(self.workstation_type)
+			workstations = get_workstations(self.workstation_type, self.supplier)
 			if workstations:
 				# Get the first workstation
 				self.workstation = workstations[0]
@@ -1528,7 +1558,33 @@ class JobCard(Document):
 
 @frappe.whitelist()
 def make_subcontracting_po(source_name, target_doc=None):
+	def validate_source_job_card(source):
+		if not source.is_subcontracted:
+			frappe.throw(
+				_("Job Card {0} must be a subcontracted operation to create a Purchase Order.").format(
+					bold(source.name)
+				)
+			)
+
+		if not source.supplier:
+			frappe.throw(_("Job Card {0} must have a Supplier.").format(bold(source.name)))
+
+		validate_subcontracted_supplier(
+			source.supplier,
+			source.is_subcontracted,
+			_("Job Card {0}").format(source.name),
+		)
+
+		if existing_po := get_subcontracting_po_for_job_card(source.name):
+			frappe.throw(
+				_("Purchase Order {0} already exists for Job Card {1}.").format(
+					get_link_to_form("Purchase Order", existing_po),
+					bold(source.name),
+				)
+			)
+
 	def set_missing_values(source, target):
+		validate_source_job_card(source)
 		_item_details = get_subcontracting_boms_for_finished_goods(source.finished_good)
 
 		pending_qty = source.for_quantity - source.manufactured_qty
@@ -1536,6 +1592,7 @@ def make_subcontracting_po(source_name, target_doc=None):
 		fg_item_qty = flt(_item_details.finished_good_qty) or 1.0
 
 		target.is_subcontracted = 1
+		target.supplier = source.supplier
 		target.supplier_warehouse = source.wip_warehouse
 		target.append(
 			"items",
@@ -1567,6 +1624,27 @@ def make_subcontracting_po(source_name, target_doc=None):
 	)
 
 	return doclist
+
+
+def get_subcontracting_po_for_job_card(job_card):
+	po = frappe.qb.DocType("Purchase Order")
+	po_item = frappe.qb.DocType("Purchase Order Item")
+
+	result = (
+		frappe.qb.from_(po_item)
+		.inner_join(po)
+		.on(po_item.parent == po.name)
+		.select(po.name)
+		.where(
+			(po_item.job_card == job_card)
+			& (po_item.parenttype == "Purchase Order")
+			& (po.docstatus < 2)
+			& (po.is_subcontracted == 1)
+		)
+		.limit(1)
+	).run()
+
+	return result[0][0] if result else None
 
 
 @frappe.whitelist()

@@ -17,6 +17,12 @@ from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
 from erpnext.setup.utils import get_exchange_rate
+from erpnext.manufacturing.utils import (
+	get_default_internal_supplier,
+	get_workstation_supplier,
+	validate_capacity_provider,
+	validate_subcontracted_supplier,
+)
 from erpnext.stock.doctype.item.item import get_item_details
 from erpnext.stock.get_item_details import ItemDetailsCtx, get_conversion_factor, get_price_list_rate
 
@@ -272,6 +278,14 @@ class BOM(WebsiteGenerator):
 					or 1
 				)
 
+		self.set_operation_suppliers()
+
+	def set_operation_suppliers(self):
+		default_supplier = get_default_internal_supplier(self.company)
+
+		for row in self.operations:
+			row.supplier = row.supplier or get_workstation_supplier(row.workstation) or default_supplier
+
 	def validate(self):
 		self.route = frappe.scrub(self.name).replace("_", "-")
 
@@ -460,6 +474,7 @@ class BOM(WebsiteGenerator):
 			fields = [
 				"sequence_id",
 				"operation",
+				"supplier",
 				"workstation",
 				"workstation_type",
 				"description",
@@ -1224,6 +1239,8 @@ class BOM(WebsiteGenerator):
 			self.get_routing()
 
 	def validate_operations(self):
+		self.set_operation_suppliers()
+
 		if self.with_operations and not self.get("operations") and self.docstatus == 1:
 			frappe.throw(_("Operations cannot be left blank"))
 
@@ -1240,6 +1257,11 @@ class BOM(WebsiteGenerator):
 							"Row {0}: Workstation or Workstation Type is mandatory for an operation {1}"
 						).format(d.idx, d.operation)
 					)
+
+				row_label = _("Row {0} for operation {1}").format(d.idx, d.operation)
+				validate_capacity_provider(d.workstation, d.supplier, row_label)
+				validate_subcontracted_supplier(d.supplier, d.is_subcontracted, row_label)
+
 				if not d.time_in_mins or d.time_in_mins <= 0:
 					frappe.throw(
 						_("Row {0}: Operation time should be greater than 0 for operation {1}").format(
@@ -1385,19 +1407,19 @@ def get_bom_items_as_dict(
 ):
 	item_dict = {}
 
-	group_by_cond = "group by item_code, stock_uom, operation"
+	group_by_cond = "group by bom_item.item_code, item.stock_uom, bom_item.operation"
 	if frappe.get_cached_value("BOM", bom, "track_semi_finished_goods"):
 		fetch_exploded = 0
-		group_by_cond = "group by item_code, operation_row_id, stock_uom"
+		group_by_cond = "group by bom_item.item_code, bom_item.operation_row_id, item.stock_uom"
 
 	if fetch_secondary_items:
 		fetch_exploded = 0
-		group_by_cond = "group by item_code"
+		group_by_cond = "group by bom_item.item_code"
 
 	# Did not use qty_consumed_per_unit in the query, as it leads to rounding loss
 	query = """select
 				bom_item.item_code,
-				bom_item.idx,
+				{idx_select}
 				item.item_name,
 				sum(bom_item.{qty_field}/ifnull(bom.quantity, 1)) * %(qty)s as qty,
 				item.image,
@@ -1425,16 +1447,33 @@ def get_bom_items_as_dict(
 
 	is_stock_item = cint(not include_non_stock_items)
 	if cint(fetch_exploded):
+		group_by_cond = """group by
+				bom_item.item_code,
+				item.item_name,
+				item.image,
+				bom.project,
+				item.stock_uom,
+				item.item_group,
+				item.allow_alternative_item,
+				item_default.default_warehouse,
+				item_default.expense_account,
+				item_default.buying_cost_center,
+				bom_item.source_warehouse,
+				bom_item.operation,
+				bom_item.include_item_in_manufacturing,
+				bom_item.description,
+				bom_item.rate,
+				bom_item.sourced_by_supplier"""
 		query = query.format(
 			table="BOM Explosion Item",
 			where_conditions=")",
 			is_stock_item=is_stock_item,
 			qty_field="stock_qty",
+			idx_select="(Select idx from `tabBOM Item` where item_code = bom_item.item_code and parent = %(parent)s limit 1) as idx,",
 			group_by_cond=group_by_cond,
 			select_columns=""", bom_item.source_warehouse, bom_item.operation,
 				bom_item.include_item_in_manufacturing, bom_item.description, bom_item.rate, bom_item.sourced_by_supplier,
-				sum(bom_item.stock_qty/ifnull(bom.quantity, 1)) * bom_item.rate * %(qty)s as amount,
-				(Select idx from `tabBOM Item` where item_code = bom_item.item_code and parent = %(parent)s limit 1) as idx""",
+				sum(bom_item.stock_qty/ifnull(bom.quantity, 1)) * bom_item.rate * %(qty)s as amount""",
 		)
 
 		items = frappe.db.sql(
@@ -1445,6 +1484,7 @@ def get_bom_items_as_dict(
 			table="BOM Secondary Item",
 			where_conditions=")",
 			select_columns=", item.description, bom_item.cost_allocation_per, bom_item.process_loss_per, bom_item.type, bom_item.name, bom_item.is_legacy",
+			idx_select="min(bom_item.idx) as idx,",
 			is_stock_item=is_stock_item,
 			qty_field="stock_qty",
 			group_by_cond=group_by_cond,
@@ -1479,6 +1519,7 @@ def get_bom_items_as_dict(
 		query = query.format(
 			table="BOM Item",
 			where_conditions="or bom_item.is_phantom_item = 1)",
+			idx_select="bom_item.idx,",
 			is_stock_item=is_stock_item,
 			qty_field="stock_qty" if fetch_qty_in_stock_uom else "qty",
 			select_columns=""", bom_item.rate, bom_item.uom, bom_item.conversion_factor, bom_item.source_warehouse,

@@ -481,3 +481,4 @@ erpnext.patches.v16_0.scr_inv_dimension
 erpnext.patches.v16_0.packed_item_inv_dimen
 erpnext.patches.v16_0.fix_titles
 erpnext.patches.v16_0.set_not_applicable_on_german_item_tax_templates
+erpnext.patches.v16_0.add_supplier_to_manufacturing_capacity_planning

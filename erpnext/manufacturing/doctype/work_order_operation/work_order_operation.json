@@ -13,6 +13,7 @@
   "column_break_4",
   "bom",
   "workstation_type",
+  "supplier",
   "workstation",
   "sequence_id",
   "quality_inspection_required",
@@ -219,6 +220,13 @@
    "fieldtype": "Link",
    "label": "Workstation Type",
    "options": "Workstation Type"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "reqd": 1
   },
   {
    "columns": 2,

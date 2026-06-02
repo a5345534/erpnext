@@ -82,6 +82,8 @@
   "sales_order_item",
   "production_plan_sub_assembly_item",
   "production_plan_item",
+  "mrp_work_order_proposal_id",
+  "mrp_run_id",
   "product_bundle_item",
   "section_break_ynih",
   "status",
@@ -470,6 +472,25 @@
    "fieldname": "production_plan_item",
    "fieldtype": "Data",
    "label": "Production Plan Item",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "mrp_work_order_proposal_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "MRP Work Order Proposal ID",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "mrp_run_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "MRP Run ID",
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1

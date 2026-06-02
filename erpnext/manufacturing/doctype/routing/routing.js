@@ -10,6 +10,23 @@ frappe.ui.form.on("Routing", {
 				},
 			};
 		});
+
+		frm.set_query("workstation", "operations", function (doc, cdt, cdn) {
+			const row = locals[cdt][cdn];
+			const filters = {
+				disabled: 0,
+			};
+
+			if (row.workstation_type) {
+				filters.workstation_type = row.workstation_type;
+			}
+
+			if (row.supplier) {
+				filters.supplier = row.supplier;
+			}
+
+			return { filters };
+		});
 	},
 
 	refresh: function (frm) {
@@ -69,8 +86,29 @@ frappe.ui.form.on("BOM Operation", {
 				name: d.workstation,
 			},
 			callback: function (data) {
+				if (data.message.supplier) {
+					frappe.model.set_value(d.doctype, d.name, "supplier", data.message.supplier);
+				}
 				frappe.model.set_value(d.doctype, d.name, "hour_rate", data.message.hour_rate);
 				frm.events.calculate_operating_cost(frm, d);
+			},
+		});
+	},
+
+	supplier: function (frm, cdt, cdn) {
+		const d = locals[cdt][cdn];
+		if (!d.supplier || !d.workstation) return;
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: {
+				doctype: "Workstation",
+				name: d.workstation,
+			},
+			callback: function (data) {
+				if (data.message.supplier && data.message.supplier !== d.supplier) {
+					frappe.model.set_value(cdt, cdn, "workstation", "");
+				}
 			},
 		});
 	},

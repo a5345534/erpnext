@@ -12,6 +12,22 @@ frappe.ui.form.on("Job Card", {
 			};
 		});
 
+		frm.set_query("workstation", function () {
+			let filters = {
+				disabled: 0,
+			};
+
+			if (frm.doc.workstation_type) {
+				filters.workstation_type = frm.doc.workstation_type;
+			}
+
+			if (frm.doc.supplier) {
+				filters.supplier = frm.doc.supplier;
+			}
+
+			return { filters };
+		});
+
 		frm.set_query("serial_and_batch_bundle", () => {
 			return {
 				filters: {
@@ -84,6 +100,40 @@ frappe.ui.form.on("Job Card", {
 					company: frm.doc.company,
 				},
 			};
+		});
+	},
+
+	workstation(frm) {
+		if (!frm.doc.workstation) return;
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: {
+				doctype: "Workstation",
+				name: frm.doc.workstation,
+			},
+			callback: function (r) {
+				if (r.message?.supplier) {
+					frm.set_value("supplier", r.message.supplier);
+				}
+			},
+		});
+	},
+
+	supplier(frm) {
+		if (!frm.doc.supplier || !frm.doc.workstation) return;
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: {
+				doctype: "Workstation",
+				name: frm.doc.workstation,
+			},
+			callback: function (r) {
+				if (r.message?.supplier && r.message.supplier !== frm.doc.supplier) {
+					frm.set_value("workstation", "");
+				}
+			},
 		});
 	},
 

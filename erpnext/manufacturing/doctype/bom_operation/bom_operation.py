@@ -39,6 +39,7 @@ class BOMOperation(Document):
 		sequence_id: DF.Int
 		set_cost_based_on_bom_qty: DF.Check
 		skip_material_transfer: DF.Check
+		supplier: DF.Link
 		source_warehouse: DF.Link | None
 		time_in_mins: DF.Float
 		wip_warehouse: DF.Link | None

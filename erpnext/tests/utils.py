@@ -336,7 +336,7 @@ class BootStrapTestData:
 				"selling": 0,
 			},
 		]
-		self.make_records(["price_list_name", "enabled", "selling", "buying", "currency"], records)
+		self.make_records(["price_list_name"], records)
 
 	def make_monthly_distribution(self):
 		records = [
@@ -913,6 +913,18 @@ class BootStrapTestData:
 				"supplier_group": "_Test Supplier Group",
 				"tax_category": "_Test Tax Category 1",
 			},
+		]
+
+		internal_suppliers = [
+			{
+				"doctype": "Supplier",
+				"supplier_name": "_Test Internal Supplier",
+				"supplier_group": "_Test Supplier Group",
+				"is_internal_supplier": 1,
+				"territory": "_Test Territory",
+				"represents_company": "_Test Company",
+				"companies": [{"company": "_Test Company"}],
+			},
 			{
 				"doctype": "Supplier",
 				"supplier_name": "_Test Internal Supplier 2",
@@ -923,6 +935,16 @@ class BootStrapTestData:
 				"companies": [{"company": "_Test Company with perpetual inventory"}],
 			},
 		]
+		for supplier in internal_suppliers:
+			if not frappe.db.exists(
+				"Supplier",
+				{
+					"is_internal_supplier": 1,
+					"represents_company": supplier["represents_company"],
+				},
+			):
+				records.append(supplier)
+
 		self.make_records(["supplier_name"], records)
 
 	def make_supplier_group(self):
@@ -2540,7 +2562,7 @@ class BootStrapTestData:
 				"doctype": "Workstation",
 				"name": "_Test Workstation 1",
 				"workstation_name": "_Test Workstation 1",
-				"warehouse": "_Test warehouse - _TC",
+				"warehouse": "_Test Warehouse - _TC",
 				"hour_rate_labour": 25,
 				"hour_rate_electricity": 25,
 				"hour_rate_consumable": 25,

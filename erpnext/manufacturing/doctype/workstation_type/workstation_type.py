@@ -50,9 +50,11 @@ class WorkstationType(Document):
 				self.hour_rate += flt(row.operating_cost)
 
 
-def get_workstations(workstation_type):
-	workstations = frappe.get_all(
-		"Workstation", filters={"workstation_type": workstation_type}, order_by="creation"
-	)
+def get_workstations(workstation_type, supplier=None):
+	filters = {"workstation_type": workstation_type}
+	if supplier:
+		filters["supplier"] = supplier
+
+	workstations = frappe.get_all("Workstation", filters=filters, order_by="creation")
 
 	return [workstation.name for workstation in workstations]

@@ -29,6 +29,10 @@ frappe.ui.form.on("BOM", {
 				filters.workstation_type = row.workstation_type;
 			}
 
+			if (row.supplier) {
+				filters.supplier = row.supplier;
+			}
+
 			return {
 				filters: filters,
 			};
@@ -651,10 +655,12 @@ frappe.ui.form.on("BOM Operation", {
 
 erpnext.bom.BomController = class BomController extends erpnext.TransactionController {
 	conversion_rate(doc) {
+		const current_doc = doc || this.frm.doc;
+
 		if (this.frm.doc.currency === this.get_company_currency()) {
 			this.frm.set_value("conversion_rate", 1.0);
 		} else {
-			erpnext.bom.update_cost(doc);
+			erpnext.bom.update_cost(current_doc);
 		}
 	}
 
@@ -677,18 +683,22 @@ erpnext.bom.BomController = class BomController extends erpnext.TransactionContr
 	}
 
 	buying_price_list(doc) {
-		if (doc.rm_cost_as_per !== "Price List" && doc.buying_price_list) {
+		const current_doc = doc || this.frm.doc;
+
+		if (current_doc.rm_cost_as_per !== "Price List" && current_doc.buying_price_list) {
 			this.frm.set_value("buying_price_list", "");
 			return;
 		}
 
-		if (doc.buying_price_list) {
+		if (current_doc.buying_price_list) {
 			this.apply_price_list();
 		}
 	}
 
 	plc_conversion_rate(doc) {
-		if (!this.in_apply_price_list && doc.rm_cost_as_per === "Price List") {
+		const current_doc = doc || this.frm.doc;
+
+		if (!this.in_apply_price_list && current_doc.rm_cost_as_per === "Price List") {
 			this.apply_price_list(null, true);
 		}
 	}
@@ -885,6 +895,9 @@ frappe.ui.form.on("BOM Operation", "workstation", function (frm, cdt, cdn) {
 			name: d.workstation,
 		},
 		callback: function (data) {
+			if (data.message.supplier) {
+				frappe.model.set_value(d.doctype, d.name, "supplier", data.message.supplier);
+			}
 			frappe.model.set_value(d.doctype, d.name, "base_hour_rate", data.message.hour_rate);
 			frappe.model.set_value(
 				d.doctype,
@@ -896,6 +909,24 @@ frappe.ui.form.on("BOM Operation", "workstation", function (frm, cdt, cdn) {
 
 			erpnext.bom.calculate_op_cost(frm.doc);
 			erpnext.bom.calculate_total(frm.doc);
+		},
+	});
+});
+
+frappe.ui.form.on("BOM Operation", "supplier", function (frm, cdt, cdn) {
+	var d = locals[cdt][cdn];
+	if (!d.supplier || !d.workstation) return;
+
+	frappe.call({
+		method: "frappe.client.get",
+		args: {
+			doctype: "Workstation",
+			name: d.workstation,
+		},
+		callback: function (data) {
+			if (data.message.supplier && data.message.supplier !== d.supplier) {
+				frappe.model.set_value(cdt, cdn, "workstation", "");
+			}
 		},
 	});
 });

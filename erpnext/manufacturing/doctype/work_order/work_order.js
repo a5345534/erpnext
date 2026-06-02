@@ -36,6 +36,23 @@ frappe.ui.form.on("Work Order", {
 			};
 		});
 
+		frm.set_query("workstation", "operations", function (doc, cdt, cdn) {
+			let row = locals[cdt][cdn];
+			let filters = {
+				disabled: 0,
+			};
+
+			if (row.workstation_type) {
+				filters.workstation_type = row.workstation_type;
+			}
+
+			if (row.supplier) {
+				filters.supplier = row.supplier;
+			}
+
+			return { filters };
+		});
+
 		frm.set_query("sales_order", function () {
 			return {
 				filters: {
@@ -745,12 +762,32 @@ frappe.ui.form.on("Work Order Operation", {
 					name: d.workstation,
 				},
 				callback: function (data) {
+					if (data.message.supplier) {
+						frappe.model.set_value(d.doctype, d.name, "supplier", data.message.supplier);
+					}
 					frappe.model.set_value(d.doctype, d.name, "hour_rate", data.message.hour_rate);
 					erpnext.work_order.calculate_cost(frm.doc);
 					erpnext.work_order.calculate_total_cost(frm);
 				},
 			});
 		}
+	},
+	supplier: function (frm, cdt, cdn) {
+		var d = locals[cdt][cdn];
+		if (!d.supplier || !d.workstation) return;
+
+		frappe.call({
+			method: "frappe.client.get",
+			args: {
+				doctype: "Workstation",
+				name: d.workstation,
+			},
+			callback: function (data) {
+				if (data.message.supplier && data.message.supplier !== d.supplier) {
+					frappe.model.set_value(cdt, cdn, "workstation", "");
+				}
+			},
+		});
 	},
 	time_in_mins: function (frm, cdt, cdn) {
 		erpnext.work_order.calculate_cost(frm.doc);

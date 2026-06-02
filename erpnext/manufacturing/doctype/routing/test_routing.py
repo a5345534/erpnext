@@ -12,6 +12,59 @@ class TestRouting(ERPNextTestSuite):
 	def setUp(self):
 		self.item_code = "Test Routing Item - A"
 
+	def test_routing_sets_operation_supplier_from_workstation(self):
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		operations = [
+			{
+				"operation": f"Test Routing Supplier Operation {frappe.generate_hash(length=6)}",
+				"workstation": f"Test Routing Supplier Workstation {frappe.generate_hash(length=6)}",
+				"company": "_Test Company",
+				"time_in_mins": 30,
+			}
+		]
+
+		setup_operations(operations)
+		routing_doc = create_routing(
+			routing_name=f"Testing Route Supplier {frappe.generate_hash(length=6)}", operations=operations
+		)
+
+		self.assertEqual(routing_doc.operations[0].supplier, get_default_internal_supplier("_Test Company"))
+
+	def test_default_internal_supplier_does_not_cross_company_fallback(self):
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		suffix = frappe.generate_hash(length=6)
+		frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": f"_Test Internal Capacity {suffix}",
+				"supplier_type": "Company",
+				"supplier_group": "_Test Supplier Group",
+				"is_internal_supplier": 1,
+				"represents_company": "_Test Company",
+				"companies": [{"company": "_Test Company"}],
+			}
+		).insert()
+
+		self.assertIsNone(get_default_internal_supplier(f"_Test Missing Internal Supplier Co {suffix}"))
+
+	def test_routing_does_not_set_companyless_internal_supplier_default(self):
+		routing_doc = create_routing(
+			routing_name=f"Testing Route No Company Supplier {frappe.generate_hash(length=6)}",
+			operations=[
+				{
+					"operation": f"Test Routing No Default Supplier {frappe.generate_hash(length=6)}",
+					"time_in_mins": 30,
+				}
+			],
+			do_not_save=1,
+		)
+
+		routing_doc.set_operation_suppliers()
+
+		self.assertFalse(routing_doc.operations[0].supplier)
+
 	def test_sequence_id(self):
 		operations = [
 			{"operation": "Test Operation A", "workstation": "Test Workstation A", "time_in_mins": 30},

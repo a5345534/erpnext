@@ -17,6 +17,7 @@ from erpnext.manufacturing.doctype.work_order.work_order import (
 	OverProductionError,
 	StockOverProductionError,
 	close_work_order,
+	create_job_card as create_work_order_job_card,
 	make_job_card,
 	make_stock_entry,
 	make_stock_return_entry,
@@ -505,6 +506,51 @@ class TestWorkOrder(ERPNextTestSuite):
 		stock_entries.reverse()
 		for stock_entry in stock_entries:
 			stock_entry.cancel()
+
+	def test_show_create_job_card_button_checks_operation_id(self):
+		bom = frappe.get_doc(
+			"BOM", {"docstatus": 1, "with_operations": 1, "company": "_Test Company", "has_variants": 0}
+		)
+		work_order = make_wo_order_test_record(
+			item=bom.item,
+			qty=1,
+			bom_no=bom.name,
+			source_warehouse="_Test Warehouse - _TC",
+			do_not_submit=True,
+		)
+
+		first_operation = work_order.operations[0]
+		work_order.append(
+			"operations",
+			{
+				"operation": first_operation.operation,
+				"description": first_operation.description,
+				"workstation": first_operation.workstation,
+				"workstation_type": first_operation.workstation_type,
+				"time_in_mins": first_operation.time_in_mins,
+				"hour_rate": first_operation.hour_rate,
+				"batch_size": first_operation.batch_size,
+				"sequence_id": first_operation.sequence_id,
+				"skip_material_transfer": first_operation.skip_material_transfer,
+				"backflush_from_wip_warehouse": first_operation.backflush_from_wip_warehouse,
+				"finished_good": first_operation.finished_good,
+				"bom_no": first_operation.bom_no,
+				"wip_warehouse": first_operation.wip_warehouse,
+				"source_warehouse": first_operation.source_warehouse,
+				"fg_warehouse": first_operation.fg_warehouse,
+				"is_subcontracted": first_operation.is_subcontracted,
+			},
+		)
+		work_order.save()
+
+		duplicate_operation_name = work_order.operations[-1].name
+		for row in work_order.operations:
+			if row.name == duplicate_operation_name:
+				continue
+			create_work_order_job_card(work_order, row, auto_create=True)
+
+		work_order = frappe.get_doc("Work Order", work_order.name)
+		self.assertTrue(work_order.show_create_job_card_button())
 
 	def test_work_order_material_transferred_qty_with_process_loss(self):
 		stock_entries = []
@@ -1927,9 +1973,12 @@ class TestWorkOrder(ERPNextTestSuite):
 			self.assertEqual(row.qty, 2)
 
 	def test_workstation_type_for_work_order(self):
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
 		prepare_data_for_workstation_type_check()
 
 		workstation_types = ["Workstation Type 1", "Workstation Type 2", "Workstation Type 3"]
+		supplier = get_default_internal_supplier("_Test Company")
 		planned_start_date = "2022-11-14 10:00:00"
 
 		wo_order = make_wo_order_test_record(
@@ -1941,6 +1990,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			fields=[
 				"`tabJob Card`.`name`",
 				"`tabJob Card`.`workstation_type`",
+				"`tabJob Card`.`supplier`",
 				"`tabJob Card`.`workstation`",
 				"`tabJob Card Time Log`.`from_time`",
 				"`tabJob Card Time Log`.`to_time`",
@@ -1959,6 +2009,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				planned_start_date = add_to_date(planned_start_date, minutes=40)
 
 			self.assertEqual(row.workstation_type, workstation_types[index])
+			self.assertEqual(row.supplier, supplier)
 			self.assertEqual(row.from_time, planned_start_date)
 			self.assertEqual(row.to_time, add_to_date(planned_start_date, minutes=30))
 			self.assertEqual(row.workstation, workstations_to_check[index])
@@ -1974,6 +2025,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			fields=[
 				"`tabJob Card`.`name`",
 				"`tabJob Card`.`workstation_type`",
+				"`tabJob Card`.`supplier`",
 				"`tabJob Card`.`workstation`",
 				"`tabJob Card Time Log`.`from_time`",
 				"`tabJob Card Time Log`.`to_time`",
@@ -1992,9 +2044,80 @@ class TestWorkOrder(ERPNextTestSuite):
 				planned_start_date = add_to_date(planned_start_date, minutes=40)
 
 			self.assertEqual(row.workstation_type, workstation_types[index])
+			self.assertEqual(row.supplier, supplier)
 			self.assertEqual(row.from_time, planned_start_date)
 			self.assertEqual(row.to_time, add_to_date(planned_start_date, minutes=30))
 			self.assertEqual(row.workstation, workstations_to_check[index])
+
+	def test_supplier_aware_workstation_pool_for_work_order(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.manufacturing.doctype.workstation_type.test_workstation_type import (
+			create_workstation_type,
+		)
+
+		suffix = frappe.generate_hash(length=6)
+		workstation_type = f"_Test Supplier Aware Type {suffix}"
+		operation = f"_Test Supplier Aware Operation {suffix}"
+		supplier_a = make_capacity_supplier(f"_Test Capacity Supplier A {suffix}")
+		supplier_b = make_capacity_supplier(f"_Test Capacity Supplier B {suffix}")
+		workstation_a = f"_Test Supplier A Workstation {suffix}"
+		workstation_b = f"_Test Supplier B Workstation {suffix}"
+		fg_item = make_item(f"_Test Supplier Aware FG {suffix}", {"is_stock_item": 1}).name
+		rm_item = make_item(f"_Test Supplier Aware RM {suffix}", {"is_stock_item": 1}).name
+
+		create_workstation_type(workstation_type=workstation_type)
+		make_workstation(
+			workstation_name=workstation_a,
+			workstation_type=workstation_type,
+			supplier=supplier_a,
+		)
+		make_workstation(
+			workstation_name=workstation_b,
+			workstation_type=workstation_type,
+			supplier=supplier_b,
+		)
+		make_operation({"operation": operation})
+
+		bom = make_bom(
+			item=fg_item,
+			source_warehouse="Stores - _TC",
+			raw_materials=[rm_item],
+			with_operations=1,
+			do_not_save=True,
+		)
+		bom.append(
+			"operations",
+			{
+				"operation": operation,
+				"workstation_type": workstation_type,
+				"supplier": supplier_a,
+				"time_in_mins": 30,
+				"hour_rate": 100,
+			},
+		)
+		bom.insert()
+		bom.submit()
+
+		wo_order = make_wo_order_test_record(
+			item=fg_item,
+			bom_no=bom.name,
+			planned_start_date="2022-11-14 10:00:00",
+			qty=1,
+		)
+		job_card = frappe.get_doc("Job Card", {"work_order": wo_order.name})
+
+		self.assertEqual(wo_order.operations[0].supplier, supplier_a)
+		self.assertEqual(job_card.supplier, supplier_a)
+		self.assertEqual(job_card.workstation, workstation_a)
+
+	def test_subcontracted_work_order_operation_rejects_internal_supplier(self):
+		from erpnext.manufacturing.utils import get_default_internal_supplier
+
+		wo_order = make_wo_order_test_record(item="_Test FG Item 2", qty=1, do_not_save=True)
+		wo_order.operations[0].is_subcontracted = 1
+		wo_order.operations[0].supplier = get_default_internal_supplier(wo_order.company)
+
+		self.assertRaises(frappe.ValidationError, wo_order.save)
 
 	def test_job_card_extra_qty(self):
 		items = [
@@ -4407,15 +4530,18 @@ def make_operation(**kwargs):
 
 
 def make_workstation(**kwargs):
+	from erpnext.manufacturing.utils import get_default_internal_supplier
+
 	kwargs = frappe._dict(kwargs)
 
 	workstation_doc = frappe.get_doc(
 		{
 			"doctype": "Workstation",
-			"workstation_name": kwargs.workstation,
+			"workstation_name": kwargs.workstation_name or kwargs.workstation,
 			"workstation_type": kwargs.workstation_type,
 			"production_capacity": kwargs.production_capacity or 0,
 			"hour_rate": kwargs.hour_rate or 100,
+			"supplier": kwargs.supplier or get_default_internal_supplier(kwargs.company),
 		}
 	)
 	workstation_doc.insert()
@@ -4464,6 +4590,7 @@ def prepare_data_for_workstation_type_check():
 	from erpnext.manufacturing.doctype.workstation_type.test_workstation_type import (
 		create_workstation_type,
 	)
+	from erpnext.manufacturing.utils import get_default_internal_supplier
 
 	workstation_types = ["Workstation Type 1", "Workstation Type 2", "Workstation Type 3"]
 	for workstation_type in workstation_types:
@@ -4476,6 +4603,8 @@ def prepare_data_for_workstation_type_check():
 				"operation": operation,
 			}
 		)
+
+	supplier = get_default_internal_supplier("_Test Company")
 
 	workstations = [
 		{
@@ -4505,6 +4634,7 @@ def prepare_data_for_workstation_type_check():
 	]
 
 	for row in workstations:
+		row["supplier"] = supplier
 		make_workstation(row)
 
 	fg_item = make_item(
@@ -4538,6 +4668,7 @@ def prepare_data_for_workstation_type_check():
 						"operation": operation,
 						"time_in_mins": 30,
 						"hour_rate": 100,
+						"supplier": supplier,
 						"workstation_type": workstation_types[index],
 					},
 				)
@@ -4742,3 +4873,19 @@ def make_wo_order_test_record(**args):
 		if not args.do_not_submit:
 			wo_order.submit()
 	return wo_order
+
+
+def make_capacity_supplier(supplier_name):
+	if supplier := frappe.db.exists("Supplier", supplier_name):
+		return supplier
+
+	doc = frappe.get_doc(
+		{
+			"doctype": "Supplier",
+			"supplier_name": supplier_name,
+			"supplier_type": "Company",
+			"supplier_group": "_Test Supplier Group",
+		}
+	)
+	doc.insert()
+	return doc.name

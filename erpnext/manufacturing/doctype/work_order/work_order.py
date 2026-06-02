@@ -33,6 +33,12 @@ from erpnext.manufacturing.doctype.bom.bom import (
 from erpnext.manufacturing.doctype.manufacturing_settings.manufacturing_settings import (
 	get_mins_between_operations,
 )
+from erpnext.manufacturing.utils import (
+	get_default_internal_supplier,
+	get_workstation_supplier,
+	validate_capacity_provider,
+	validate_subcontracted_supplier,
+)
 from erpnext.stock.doctype.batch.batch import make_batch
 from erpnext.stock.doctype.item.item import get_item_defaults, validate_end_of_life
 from erpnext.stock.doctype.serial_no.serial_no import get_available_serial_nos, get_serial_nos
@@ -170,7 +176,7 @@ class WorkOrder(Document):
 		operation_details = frappe._dict(
 			frappe.get_all(
 				"Job Card",
-				fields=["operation", {"SUM": "for_quantity"}],
+				fields=["operation_id", {"SUM": "for_quantity"}],
 				filters={"docstatus": ("<", 2), "work_order": self.name},
 				as_list=1,
 				group_by="operation_id",
@@ -178,7 +184,7 @@ class WorkOrder(Document):
 		)
 
 		for d in self.operations:
-			job_card_qty = self.qty - flt(operation_details.get(d.operation))
+			job_card_qty = self.qty - flt(operation_details.get(d.name))
 			if job_card_qty > 0:
 				return True
 
@@ -186,6 +192,15 @@ class WorkOrder(Document):
 
 	def on_discard(self):
 		self.db_set("status", "Cancelled")
+
+	def before_validate(self):
+		self.set_operation_suppliers()
+
+	def set_operation_suppliers(self):
+		default_supplier = get_default_internal_supplier(self.company)
+
+		for row in self.operations:
+			row.supplier = row.supplier or get_workstation_supplier(row.workstation) or default_supplier
 
 	def validate(self):
 		self.validate_production_item()
@@ -201,6 +216,7 @@ class WorkOrder(Document):
 		self.calculate_operating_cost()
 		self.validate_qty()
 		self.validate_transfer_against()
+		self.validate_operation_suppliers()
 		self.validate_operation_time()
 		self.status = self.get_status()
 		self.validate_workstation_type()
@@ -408,6 +424,14 @@ class WorkOrder(Document):
 		before_save_obj = self.get_doc_before_save()
 		if before_save_obj.use_multi_level_bom != self.use_multi_level_bom:
 			self.get_items_and_operations_from_bom()
+
+	def validate_operation_suppliers(self):
+		self.set_operation_suppliers()
+
+		for row in self.operations:
+			row_label = _("Row {0} for operation {1}").format(row.idx, row.operation)
+			validate_capacity_provider(row.workstation, row.supplier, row_label)
+			validate_subcontracted_supplier(row.supplier, row.is_subcontracted, row_label)
 
 	def validate_workstation_type(self):
 		if not self.docstatus.is_submitted():
@@ -1275,6 +1299,7 @@ class WorkOrder(Document):
 				fields=[
 					"operation",
 					"description",
+					"supplier",
 					"workstation",
 					"idx",
 					"finished_good",
@@ -2229,7 +2254,7 @@ def get_item_details(item, project=None, skip_bom_info=False, throw=True):
 			include_item_in_manufacturing
 		from `tabItem`
 		where disabled=0
-			and (end_of_life is null or end_of_life='0000-00-00' or end_of_life > %s)
+			and (end_of_life is null or end_of_life > %s)
 			and name=%s
 	""",
 		(nowdate(), item),
@@ -2547,6 +2572,7 @@ def get_operation_details(name, work_order, parent_bom):
 			return {
 				"workstation": row.workstation,
 				"workstation_type": row.workstation_type,
+				"supplier": row.supplier,
 				"source_warehouse": row.source_warehouse,
 				"fg_warehouse": row.fg_warehouse,
 				"wip_warehouse": row.wip_warehouse,
@@ -2657,6 +2683,7 @@ def create_job_card(work_order, row, enable_capacity_planning=False, auto_create
 		{
 			"work_order": work_order.name,
 			"workstation_type": row.get("workstation_type"),
+			"supplier": row.get("supplier"),
 			"operation": row.get("operation"),
 			"workstation": row.get("workstation"),
 			"operation_row_id": cint(row.idx),

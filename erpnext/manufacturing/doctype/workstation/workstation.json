@@ -14,6 +14,7 @@
   "details_tab",
   "workstation_name",
   "workstation_type",
+  "supplier",
   "plant_floor",
   "disabled",
   "column_break_3",
@@ -116,6 +117,14 @@
    "fieldtype": "Link",
    "label": "Workstation Type",
    "options": "Workstation Type"
+  },
+  {
+   "bold": 1,
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "reqd": 1
   },
   {
    "fieldname": "section_break_11",
