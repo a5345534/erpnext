@@ -7,9 +7,8 @@ from itertools import chain
 
 import frappe
 from frappe import _
-from frappe.query_builder import Interval
-from frappe.query_builder.functions import Count, CurDate, UnixTimestamp
-from frappe.utils import flt
+from frappe.query_builder.functions import Count, UnixTimestamp
+from frappe.utils import add_to_date, getdate, flt
 from frappe.utils.data import get_url_to_list
 from frappe.utils.nestedset import NestedSet, get_root_of
 
@@ -129,6 +128,8 @@ def on_doctype_update():
 
 
 def get_timeline_data(doctype: str, name: str) -> dict[int, int]:
+	cutoff_date = add_to_date(getdate(), years=-1)
+
 	def _fetch_activity(doctype: str, date_field: str):
 		sales_team = frappe.qb.DocType("Sales Team")
 		transaction = frappe.qb.DocType(doctype)
@@ -139,7 +140,7 @@ def get_timeline_data(doctype: str, name: str) -> dict[int, int]:
 			.on(transaction.name == sales_team.parent)
 			.select(UnixTimestamp(transaction[date_field]), Count("*"))
 			.where(sales_team.sales_person == name)
-			.where(transaction[date_field] > CurDate() - Interval(years=1))
+			.where(transaction[date_field] > cutoff_date)
 			.groupby(transaction[date_field])
 			.run()
 		)

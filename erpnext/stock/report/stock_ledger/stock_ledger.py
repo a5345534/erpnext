@@ -466,6 +466,7 @@ def get_stock_ledger_entries(filters, items):
 			sle.actual_qty,
 			sle.incoming_rate,
 			sle.valuation_rate,
+			sle.stock_uom,
 			sle.company,
 			sle.voucher_type,
 			sle.qty_after_transaction,
@@ -589,6 +590,24 @@ def get_item_details(items, sl_entries, include_uom):
 
 	for item in res:
 		item_details.setdefault(item.name, item)
+
+	stock_uom_by_item = {d.item_code: d.stock_uom for d in sl_entries if d.get("stock_uom")}
+	for item_code in items:
+		if item_code in item_details:
+			continue
+
+		item_details[item_code] = frappe._dict(
+			{
+				"name": item_code,
+				"item_name": item_code,
+				"description": "",
+				"item_group": "",
+				"brand": "",
+				"stock_uom": stock_uom_by_item.get(item_code),
+			}
+		)
+		if include_uom:
+			item_details[item_code].conversion_factor = None
 
 	return item_details
 

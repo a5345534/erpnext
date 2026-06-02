@@ -4,6 +4,7 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Min, Sum
 from pypika import Order
 
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
@@ -228,21 +229,28 @@ class ProductionPlanReport:
 
 		self.purchase_details = {}
 
-		purchased_items = frappe.get_all(
-			"Purchase Order Item",
-			fields=[
-				"item_code",
-				{"MIN": "schedule_date", "as": "arrival_date"},
-				"qty as arrival_qty",
-				"warehouse",
-			],
-			filters={
-				"item_code": ("in", self.item_codes),
-				"warehouse": ("in", self.warehouses),
-				"docstatus": 1,
-			},
-			group_by="item_code, warehouse",
-		)
+		purchase_order = frappe.qb.DocType("Purchase Order")
+		purchase_order_item = frappe.qb.DocType("Purchase Order Item")
+
+		purchased_items = (
+			frappe.qb.from_(purchase_order_item)
+			.inner_join(purchase_order)
+			.on(purchase_order_item.parent == purchase_order.name)
+			.select(
+				purchase_order_item.item_code,
+				Min(purchase_order_item.schedule_date).as_("arrival_date"),
+				Sum(purchase_order_item.qty - purchase_order_item.received_qty).as_("arrival_qty"),
+				purchase_order_item.warehouse,
+			)
+			.where(
+				(purchase_order_item.item_code.isin(self.item_codes))
+				& (purchase_order_item.warehouse.isin(self.warehouses))
+				& (purchase_order_item.docstatus == 1)
+				& (purchase_order.status.notin(["Stopped", "Closed", "Completed", "Received"]))
+				& (purchase_order_item.qty > purchase_order_item.received_qty)
+			)
+			.groupby(purchase_order_item.item_code, purchase_order_item.warehouse)
+		).run(as_dict=True)
 		for d in purchased_items:
 			key = (d.item_code, d.warehouse)
 			if key not in self.purchase_details:

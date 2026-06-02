@@ -1,3 +1,4 @@
+from frappe import _dict
 from frappe.utils.make_random import get_random
 
 from erpnext.tests.utils import ERPNextTestSuite, ReportFilters, ReportName, execute_script_report
@@ -92,3 +93,17 @@ class TestReports(ERPNextTestSuite):
 					default_filters=DEFAULT_FILTERS,
 					optional_filters=OPTIONAL_FILTERS if filter.get("_optional") else None,
 				)
+
+	def test_stock_ledger_item_details_for_missing_item_master(self):
+		from erpnext.stock.report.stock_ledger.stock_ledger import get_item_details
+
+		item_details = get_item_details(
+			[],
+			[_dict(item_code="__Missing Stock Ledger Item__", stock_uom="Nos")],
+			include_uom="Box",
+		)
+
+		self.assertIn("__Missing Stock Ledger Item__", item_details)
+		self.assertEqual(item_details["__Missing Stock Ledger Item__"].item_name, "__Missing Stock Ledger Item__")
+		self.assertEqual(item_details["__Missing Stock Ledger Item__"].stock_uom, "Nos")
+		self.assertIsNone(item_details["__Missing Stock Ledger Item__"].conversion_factor)

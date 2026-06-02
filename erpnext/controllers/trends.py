@@ -37,6 +37,7 @@ def get_columns(filters, trans):
 		"period_wise_select": period_select,
 		"columns": columns,
 		"group_by": based_on_details["based_on_group_by"],
+		"group_by_fields": based_on_details["based_on_group_by_fields"],
 		"grbc": group_by_cols,
 		"trans": trans,
 		"addl_tables": based_on_details["addl_tables"],
@@ -134,7 +135,7 @@ def get_data(filters, conditions):
 				"%s",
 				conditions.get("addl_tables_relational_cond"),
 				cond,
-				conditions["group_by"],
+				conditions["group_by_fields"],
 			),
 			(filters.get("company"), year_start_date, year_end_date),
 			as_list=1,
@@ -177,6 +178,7 @@ def get_data(filters, conditions):
 					""" select t4.default_currency AS currency , {} , {} from `tab{}` t1, `tab{} Item` t2 {}
 							where t2.parent = t1.name and t1.company = {} and {} between {} and {}
 							and t1.docstatus = 1 and {} = {} and {} = {} {} {}
+							group by t4.default_currency, {}
 						""".format(
 						sel_col,
 						conditions["period_wise_select"],
@@ -193,6 +195,7 @@ def get_data(filters, conditions):
 						"%s",
 						conditions.get("addl_tables_relational_cond"),
 						cond,
+						sel_col,
 					),
 					(filters.get("company"), year_start_date, year_end_date, row[i][0], data1[d][0]),
 					as_list=1,
@@ -225,7 +228,7 @@ def get_data(filters, conditions):
 				"%s",
 				cond,
 				conditions.get("addl_tables_relational_cond", ""),
-				conditions["group_by"],
+				conditions["group_by_fields"],
 			),
 			(filters.get("company"), year_start_date, year_end_date),
 			as_list=1,
@@ -307,8 +310,8 @@ def get_period_wise_columns(bet_dates, period, pwc):
 
 
 def get_period_wise_query(bet_dates, trans_date, query_details):
-	query_details += """SUM(IF(t1.{trans_date} BETWEEN '{sd}' AND '{ed}', t2.stock_qty, NULL)),
-					SUM(IF(t1.{trans_date} BETWEEN '{sd}' AND '{ed}', t2.base_net_amount, NULL)),
+	query_details += """SUM(CASE WHEN t1.{trans_date} BETWEEN '{sd}' AND '{ed}' THEN t2.stock_qty END),
+					SUM(CASE WHEN t1.{trans_date} BETWEEN '{sd}' AND '{ed}' THEN t2.base_net_amount END),
 				""".format(
 		trans_date=trans_date,
 		sd=bet_dates[0],
@@ -439,6 +442,10 @@ def based_wise_columns_query(based_on, trans):
 	based_on_details["addl_tables"] += ", `tabCompany` t4"
 	based_on_details["addl_tables_relational_cond"] = (
 		based_on_details.get("addl_tables_relational_cond", "") + " and t1.company = t4.name"
+	)
+	based_on_details["based_on_group_by_fields"] = ", ".join(
+		field.split(" as ")[0].split(" AS ")[0].strip()
+		for field in based_on_details["based_on_select"].rstrip(",").split(",")
 	)
 
 	return based_on_details

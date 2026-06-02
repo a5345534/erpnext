@@ -1,6 +1,7 @@
 import unittest
 
 import frappe
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from erpnext.tests.utils import ERPNextTestSuite, ReportFilters, ReportName, execute_script_report
 
@@ -64,3 +65,62 @@ class TestManufacturingReports(ERPNextTestSuite):
 					default_filters=self.DEFAULT_FILTERS,
 					optional_filters=self.OPTIONAL_FILTERS if filter.get("_optional") else None,
 				)
+
+	def test_production_planning_report_aggregates_open_purchase_arrivals(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import (
+			create_pr_against_po,
+			create_purchase_order,
+		)
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.report.production_planning_report.production_planning_report import (
+			execute as run_report,
+		)
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		suffix = frappe.generate_hash(length=6)
+		fg_item = make_item(f"_Test PPR FG {suffix}", {"is_stock_item": 1}).name
+		rm_item = make_item(f"_Test PPR RM {suffix}", {"is_stock_item": 1, "valuation_rate": 100}).name
+
+		make_bom(item=fg_item, raw_materials=[rm_item], set_as_default_bom=1)
+		so = make_sales_order(item_code=fg_item, qty=2, warehouse="_Test Warehouse - _TC")
+
+		po1 = create_purchase_order(
+			item_code=rm_item,
+			qty=10,
+			warehouse="_Test Warehouse - _TC",
+			do_not_submit=True,
+		)
+		po1.items[0].schedule_date = add_days(nowdate(), 2)
+		po1.save()
+		po1.submit()
+		create_pr_against_po(po1.name, received_qty=4)
+
+		po2 = create_purchase_order(
+			item_code=rm_item,
+			qty=2,
+			warehouse="_Test Warehouse - _TC",
+			do_not_submit=True,
+		)
+		po2.items[0].schedule_date = add_days(nowdate(), 5)
+		po2.save()
+		po2.submit()
+
+		_, data = run_report(
+			{
+				"company": "_Test Company",
+				"based_on": "Sales Order",
+				"order_by": "Delivery Date",
+			}
+		)
+
+		row = next(
+			row
+			for row in data
+			if row.get("name") == so.name
+			and row.get("item_code") == rm_item
+			and row.get("warehouse") == "_Test Warehouse - _TC"
+		)
+
+		self.assertEqual(getdate(row.arrival_date), getdate(po1.items[0].schedule_date))
+		self.assertEqual(flt(row.arrival_qty), 8.0)
